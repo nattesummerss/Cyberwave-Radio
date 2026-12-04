@@ -8,7 +8,8 @@
 # Este arquivo precisa ficar exatamente em .github/workflows/noticias.yml no repositório.
 # A cada execução, a aba Actions mostra um resumo com o status de cada fonte.
 # Uma vez por dia o GitHub também procura rádios novas para as abas (radios-extras.json; ver o passo
-# "Descobrir rádios novas", todas as abas desde a v34; desde a v42 as rádios de esporte do Brasil passam na frente). A cada 6 horas atualiza os episódios da seção Podcasts
+# "Descobrir rádios novas", todas as abas desde a v34; desde a v42 as rádios de esporte do Brasil passam na frente; desde a v43
+# há um gatilho próprio de rock e metalcore da Ásia e da Oceania). A cada 6 horas atualiza os episódios da seção Podcasts
 # (podcasts.json) e, a cada 7 dias, procura podcasts e audiolivros novos cujo áudio toca na rede da empresa (AVD);
 # desde a v41 são 146 buscas em 12 abas, feitas aos poucos, e os programas achados se acumulam.
 # Se uma execução falhar, a próxima (a cada 15 minutos) publica de novo sozinha. Para não esperar, use
@@ -262,6 +263,12 @@ jobs:
       #   RADIOS_NOVAS_POR_DIA      quantas rádios novas por aba a cada busca (padrão 5; 0 = só confere as que já entraram)
       #   RADIOS_NOVAS_MAXIMO       limite de rádios descobertas por aba (padrão 100)
       #   RADIOS_NOVAS_A_CADA_HORAS intervalo entre as buscas (padrão 24)
+      # v43: gatilho de rock e metalcore da Ásia (Japão, Coreia do Sul, Tailândia) e da Oceania (Austrália, Nova Zelândia e
+      # ilhas do Pacífico), com cota própria (não usa a das abas). Da StreamTheWorld entram na aba Rock internacional (tocam
+      # na AVD); de outros servidores, em "Fora da empresa" e também na aba Rock, grupo "Ásia e Oceania".
+      #   RADIOS_ASIA_OCEANIA_POR_DIA       quantas rádios novas da Ásia e da Oceania a cada busca (padrão 6; 0 = desliga o gatilho)
+      #   RADIOS_ASIA_OCEANIA_MAXIMO        limite dessas rádios no site (padrão 80)
+      #   RADIOS_ASIA_OCEANIA_OUTROS_PAISES países da Ásia a mais, em código de 2 letras (ex.: PH, ID = Filipinas e Indonésia)
       - name: Restaurar as rádios descobertas
         uses: actions/cache/restore@v5
         with:
@@ -278,6 +285,9 @@ jobs:
           RADIOS_NOVAS_POR_DIA: ${{ vars.RADIOS_NOVAS_POR_DIA }}
           RADIOS_NOVAS_MAXIMO: ${{ vars.RADIOS_NOVAS_MAXIMO }}
           RADIOS_NOVAS_A_CADA_HORAS: ${{ vars.RADIOS_NOVAS_A_CADA_HORAS }}
+          RADIOS_ASIA_OCEANIA_POR_DIA: ${{ vars.RADIOS_ASIA_OCEANIA_POR_DIA }}
+          RADIOS_ASIA_OCEANIA_MAXIMO: ${{ vars.RADIOS_ASIA_OCEANIA_MAXIMO }}
+          RADIOS_ASIA_OCEANIA_OUTROS_PAISES: ${{ vars.RADIOS_ASIA_OCEANIA_OUTROS_PAISES }}
         run: |
           cat > /tmp/descobrir.py <<'SCRIPT'
           # Descobre rádios novas para TODAS as abas do site, uma vez a cada 24 h (variável RADIOS_NOVAS_A_CADA_HORAS).
@@ -290,6 +300,11 @@ jobs:
           # Resultado: radios-extras.json, publicado junto com o site (o site junta essas rádios às abas).
           # v42: rádios de esporte do Brasil primeiro (buscas próprias no diretório; nas abas Esportes e "Fora da empresa" elas
           # passam na frente) e, uma vez por semana, palpites de rádios de esporte do Brasil na StreamTheWorld (PALPITES).
+          # v43: gatilho de rock e metalcore da Ásia (Japão, Coreia do Sul, Tailândia) e da Oceania (Austrália, Nova Zelândia e ilhas
+          # do Pacífico): buscas próprias por país, cota diária própria (RADIOS_ASIA_OCEANIA_POR_DIA, fora da cota das abas), metalcore
+          # primeiro e um país de cada vez; da StreamTheWorld entram na aba Rock internacional (tocam na AVD), de outros servidores em
+          # "Fora da empresa" com a marca rock (o site mostra também na aba Rock). Uma vez por semana confere rádios de rock da
+          # Austrália e da Nova Zelândia que estão na StreamTheWorld (ROCK_STW).
           import concurrent.futures as cf, gzip, hashlib, json, os, re, socket, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
           socket.setdefaulttimeout(20)
           from datetime import datetime, timezone
@@ -314,10 +329,22 @@ jobs:
           TAB_NAME = {"sp": "São Paulo", "rj": "Rio de Janeiro", "bh": "Belo Horizonte", "rnb": "R&B", "rock": "Rock internacional", "sports": "Esportes",
                       "intl": "Internacionais", "web": "Web e outras cidades", "fora": "Fora da empresa"}
           CITY_TABS = ("sp", "rj", "bh")
-          SEARCH_V = 42     # versão da busca (v42: esporte do Brasil). Mudou = busca já, sem esperar as 24 h.
+          SEARCH_V = 43     # versão da busca (v42: esporte do Brasil; v43: rock e metalcore da Ásia e da Oceania). Mudou = busca já, sem esperar as 24 h.
           RETRY_DAYS = 14   # candidata que falhou só é tentada de novo depois disso
           MAX_FAILS = 3     # buscas seguidas sem áudio até a rádio sair
-          BUDGET_S = 300    # tempo máximo de conferência por execução
+          BUDGET_S = 300    # tempo máximo de conferência por execução (o tempo da busca no diretório não conta)
+          HARD_STOP_S = 360 # teto da execução inteira (o passo do GitHub para em 8 minutos)
+          SEARCH_MAX_S = 150 # teto da busca no diretório (as buscas que sobrarem ficam para a próxima vez)
+
+          # v43: rock e metalcore da Ásia e da Oceania, com cota diária própria (não usa a cota das abas).
+          ASIA_PER_DAY = int(num("RADIOS_ASIA_OCEANIA_POR_DIA", 6, 0, 30))
+          ASIA_MAX = int(num("RADIOS_ASIA_OCEANIA_MAXIMO", 80, 0, 300))
+          ASIA_CC = ("JP", "KR", "TH")
+          OCEANIA_CC = ("AU", "NZ", "FJ", "PG", "NC", "PF", "WS", "TO", "VU", "SB", "GU", "AS", "MP", "CK", "FM", "PW")
+          # Países da Ásia a mais (opcional), por exemplo "PH, ID" (Filipinas e Indonésia têm rádios de metalcore).
+          EXTRA_CC = tuple(dict.fromkeys(c for c in re.findall(r"\b[A-Z]{2}\b", (os.environ.get("RADIOS_ASIA_OCEANIA_OUTROS_PAISES") or "").upper())
+                                         if c not in ASIA_CC + OCEANIA_CC + ("BR",)))[:12]
+          LANE = {**{c: "asia" for c in ASIA_CC}, **{c: "oceania" for c in OCEANIA_CC}, **{c: "asia" for c in EXTRA_CC}}
           AUDIO_CT = re.compile(r"audio/|application/ogg|video/mp2t|application/octet-stream|aacp", re.I)
           PLAYLIST_CT = re.compile(r"mpegurl|x-scpls|pls", re.I)
           URL_OK = re.compile(r"^https://playerservices\.streamtheworld\.com/api/livestream-redirect/[A-Za-z0-9_]{3,40}\.(aac|mp3)$")
@@ -332,7 +359,7 @@ jobs:
               try: return datetime.strptime(str(s), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
               except Exception: return 0.0
           def fold(t): return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
-          def name_key(name, place): return re.sub(r"[^a-z0-9]+", "", fold(name)) + "|" + re.sub(r"[^a-z0-9]+", "", fold(place))
+          def name_key(name, place): return re.sub(r"[\W_]+", "", fold(name)) + "|" + re.sub(r"[\W_]+", "", fold(place))   # v43: qualquer alfabeto
 
           # ---------- Endereços da StreamTheWorld ----------
 
@@ -379,7 +406,12 @@ jobs:
           ROCK = {"rock", "classic rock", "hard rock", "alternative", "alternative rock", "active rock", "modern rock", "mainstream rock", "album rock", "aor",
                   "heavy metal", "metal", "punk", "punk rock", "grunge", "indie rock", "rock en español", "rock en espanol", "rock nacional", "rock and roll",
                   "rock'n'roll", "rock n roll", "rock & roll", "progressive rock", "southern rock", "post-grunge", "nu metal", "metalcore", "thrash metal",
-                  "death metal", "hardcore", "classic metal", "80s rock", "90s rock", "alt rock", "rock alternativo", "rock clásico", "rock clasico", "pop rock"}
+                  "death metal", "hardcore", "classic metal", "80s rock", "90s rock", "alt rock", "rock alternativo", "rock clásico", "rock clasico", "pop rock",
+                  # v43: metalcore e vizinhos; rock do Japão, da Coreia, da Tailândia, da Austrália e da Nova Zelândia
+                  "post-hardcore", "post hardcore", "deathcore", "mathcore", "screamo", "djent", "melodic hardcore", "alternative metal", "symphonic metal",
+                  "power metal", "melodic death metal", "progressive metal", "industrial metal", "gothic metal", "gothic rock", "stoner rock", "garage rock",
+                  "j-rock", "jrock", "j rock", "japanese rock", "visual kei", "k-rock", "korean rock", "thai rock", "australian rock", "aussie rock", "oz rock",
+                  "pub rock", "nz rock", "kiwi rock", "ロック", "メタル", "록", "메탈", "ร็อค", "ร็อก"}
           POPISH = {"pop", "top 40", "top40", "hits", "top hits", "chr", "adult contemporary", "hot ac", "ac", "variety", "80s", "90s", "70s", "oldies", "classic hits",
                     "dance", "latin", "latin pop", "news", "talk", "news talk", "noticias", "notícias", "baladas", "romantica", "romántica", "country", "jazz", "mpb"}
 
@@ -387,7 +419,17 @@ jobs:
                         "UY": "Uruguai", "PY": "Paraguai", "BO": "Bolívia", "VE": "Venezuela", "CR": "Costa Rica", "GT": "Guatemala", "PA": "Panamá",
                         "DO": "República Dominicana", "PR": "Porto Rico", "SV": "El Salvador", "HN": "Honduras", "NI": "Nicarágua", "CU": "Cuba",
                         "ES": "Espanha", "PT": "Portugal", "GB": "Reino Unido", "IE": "Irlanda", "FR": "França", "DE": "Alemanha", "IT": "Itália",
-                        "NL": "Holanda", "BE": "Bélgica", "AU": "Austrália", "NZ": "Nova Zelândia", "ZA": "África do Sul"}
+                        "NL": "Holanda", "BE": "Bélgica", "AU": "Austrália", "NZ": "Nova Zelândia", "ZA": "África do Sul",
+                        # v43: Ásia e Oceania
+                        "JP": "Japão", "KR": "Coreia do Sul", "TH": "Tailândia", "FJ": "Fiji", "PG": "Papua-Nova Guiné", "NC": "Nova Caledônia",
+                        "PF": "Polinésia Francesa", "WS": "Samoa", "TO": "Tonga", "VU": "Vanuatu", "SB": "Ilhas Salomão", "GU": "Guam",
+                        "AS": "Samoa Americana", "MP": "Ilhas Marianas do Norte", "CK": "Ilhas Cook", "FM": "Micronésia", "PW": "Palau",
+                        "PH": "Filipinas", "ID": "Indonésia", "SG": "Singapura", "MY": "Malásia", "TW": "Taiwan", "HK": "Hong Kong", "VN": "Vietnã",
+                        "CN": "China", "IN": "Índia"}
+          # v43: "Você está ouvindo X, do Japão" (e não "de Japão"). Os demais lugares continuam com "de".
+          PLACE_PREP = {"Japão": "do", "Coreia do Sul": "da", "Tailândia": "da", "Austrália": "da", "Nova Zelândia": "da", "Papua-Nova Guiné": "da",
+                        "Nova Caledônia": "da", "Polinésia Francesa": "da", "Ilhas Salomão": "das", "Samoa Americana": "da", "Ilhas Marianas do Norte": "das",
+                        "Ilhas Cook": "das", "Micronésia": "da", "Filipinas": "das", "Indonésia": "da", "Malásia": "da", "Vietnã": "do", "China": "da", "Índia": "da"}
 
           def tags_of(r): return {t.strip().lower() for t in (r.get("tags") or "").split(",") if t.strip()}
 
@@ -477,6 +519,81 @@ jobs:
                   if has(*ts): return label
               return "Variedades"
 
+          # ---------- v43: rock e metalcore da Ásia e da Oceania ----------
+
+          METALCORE_TAG = re.compile(r"metal ?core|post[- ]?hardcore|deathcore|mathcore|screamo|djent|melodic hardcore|easycore|メタルコア|메탈코어|เมทัลคอร์", re.I)
+          ROCK_TAG = re.compile(r"rock|metal|punk|grunge|screamo|djent|visual ?kei|ロック|メタル|パンク|ヴィジュアル系|록|메탈|펑크|ร็อค|ร็อก|เมทัล|พังก์", re.I)
+          HEAVY_TAG = re.compile(r"metal|hard ?rock|punk|hardcore|visual ?kei|grunge|メタル|パンク|ヴィジュアル系|메탈|펑크|เมทัล|พังก์", re.I)
+          SOFT_ROCK_TAG = re.compile(r"^(alternative|alt|indie|hardcore|emo|alternativo|オルタナティブ|インディーズ)$", re.I)
+          NOT_ROCK_TAG = re.compile(r"rocksteady|j-?core|nightcore|speedcore|happy ?hardcore|frenchcore|breakcore|gabber|hardstyle|techno|trance|house|edm|"
+                                    r"electro|drum|dnb|dubstep|bass", re.I)
+          POP_TAG = re.compile(r"\bpop\b|j-?pop|k-?pop|t-?pop|top ?40|\bhits?\b|\bchr\b|idol|anime|adult contemporary|^ac$|easy listening|oldies|classic hits|"
+                               r"dance|news|talk|country|jazz|classical|lounge|chill", re.I)
+          ROCK_NAME = re.compile(r"\b(rock|rocks|metal|metalcore|punk|grunge)\b|ロック|メタル", re.I)
+          # Lugar das rádios guardadas antes da v43 (sem a marca "regiao"): nome em português ou como vinha do diretório.
+          EN_NAMES = {"JP": ("japan",), "KR": ("korea", "south korea", "republic of korea", "the republic of korea", "korea, republic of"), "TH": ("thailand",),
+                      "AU": ("australia",), "NZ": ("new zealand", "aotearoa"), "FJ": ("fiji",), "PG": ("papua new guinea",), "NC": ("new caledonia",),
+                      "PF": ("french polynesia", "tahiti"), "WS": ("samoa",), "TO": ("tonga",), "VU": ("vanuatu",), "SB": ("solomon islands",), "GU": ("guam",),
+                      "AS": ("american samoa",), "MP": ("northern mariana islands",), "CK": ("cook islands",), "FM": ("micronesia",), "PW": ("palau",),
+                      "PH": ("philippines", "the philippines"), "ID": ("indonesia",), "SG": ("singapore",), "MY": ("malaysia",), "VN": ("vietnam", "viet nam")}
+          PLACE_REGION = {fold(n): LANE[c] for c, n in COUNTRY_PT.items() if c in LANE}
+          PLACE_REGION.update({fold(n): LANE[c] for c, names in EN_NAMES.items() if c in LANE for n in names})
+          PLACE_PT = {fold(n): COUNTRY_PT[c] for c, names in EN_NAMES.items() if c in COUNTRY_PT for n in names}   # "Japan" -> "Japão"
+          ROCK_GENRES = {"Rock", "Metal", "Metal e hard rock", "Hard rock", "Classic rock", "Alternativo", "Punk", "Pop rock", "Metalcore", "J-rock", "Visual kei"}
+          LANE_ORDER = list(LANE)   # Japão, Coreia do Sul, Tailândia, Austrália, Nova Zelândia, ilhas do Pacífico e os países a mais
+
+          def lane_genre(r, cc, metalcore):
+              tags = tags_of(r)
+              if metalcore: return "Metalcore"
+              if any(re.search(r"visual ?kei|ヴィジュアル系", t) for t in tags): return "Visual kei"
+              g = genre_of("rock", r)
+              if g == "Rock" and any(re.search(r"metal|メタル|메탈|เมทัล", t) for t in tags): g = "Metal"
+              if g == "Rock" and any(re.search(r"punk|パンク|펑크|พังก์", t) for t in tags): g = "Punk"
+              if g == "Rock" and cc == "JP": g = "J-rock"
+              return g
+
+          def lane_info(r):
+              """v43: rádio de rock ou metalcore de um país da Ásia ou da Oceania da busca? Região, país, prioridade e gênero; None se não for."""
+              cc = (r.get("countrycode") or "").upper()
+              region = LANE.get(cc)
+              if not region: return None
+              tags, name = tags_of(r), r.get("name") or ""
+              if any(RELIG.search(t) for t in tags) or RELIG.search(name): return None
+              if tags & SPORTS or NAME_SPORTS.search(name): return None
+              rock = [t for t in tags if ROCK_TAG.search(t) and not NOT_ROCK_TAG.search(t)]
+              soft = [t for t in tags if SOFT_ROCK_TAG.match(t)]
+              elec = [t for t in tags if NOT_ROCK_TAG.search(t)]
+              pop = [t for t in tags if POP_TAG.search(t) and t not in rock]
+              named = bool(ROCK_NAME.search(name))
+              if not ((rock and len(rock) >= len(pop)) or ((soft or named) and not pop and not elec)): return None
+              mc = any(METALCORE_TAG.search(t) for t in tags) or bool(re.search(r"metal ?core", name, re.I))
+              heavy = mc or any(HEAVY_TAG.search(t) for t in rock + soft) or bool(re.search(r"\b(metal|punk)\b|メタル", name, re.I))
+              return {"regiao": region, "cc": cc, "focus": 0 if mc else 1 if heavy else 2, "genre": lane_genre(r, cc, mc)}
+
+          def regiao_of(s):
+              """Região (asia/oceania) de uma rádio guardada: a marca da busca (v43) ou, nas rádios antigas, o lugar."""
+              if s.get("regiao") in ("asia", "oceania"): return s["regiao"]
+              return PLACE_REGION.get(re.sub(r"\s+", " ", fold(s.get("place") or "")).strip())
+
+          def lane_of(s):
+              """v43: a rádio é da cota de rock e metalcore da Ásia e da Oceania? (aba Rock internacional ou Fora da empresa com marca rock)"""
+              if not regiao_of(s): return False
+              return s.get("tab") == "rock" or (s.get("tab") == "fora" and (s.get("rock") is True or s.get("genre") in ROCK_GENRES))
+
+          def lane_queue(cands, day=None):
+              """Ordem da cota da Ásia e da Oceania: metalcore primeiro, depois metal, punk e hard rock, depois o resto do rock. Em cada
+              nível, um país de cada vez (o país que começa muda a cada dia); no país, StreamTheWorld (toca na AVD) e as mais ouvidas primeiro."""
+              day = int(time.time() // 86400) if day is None else day
+              order = [cc for cc in LANE_ORDER if any(c["cc"] == cc for c in cands)]
+              if order: order = order[day % len(order):] + order[:day % len(order)]
+              out = []
+              for level in (0, 1, 2):
+                  groups = {cc: sorted([c for c in cands if c["cc"] == cc and c["focus"] == level], key=lambda c: (0 if c.get("mount") else 1, -c["clicks"], c["name"]))
+                            for cc in order}
+                  for i in range(max((len(g) for g in groups.values()), default=0)):
+                      out.extend(groups[cc][i] for cc in order if i < len(groups[cc]))
+              return out
+
           def clean_text(t, limit):
               t = unicodedata.normalize("NFC", t or "")
               t = "".join(c for c in t if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "So", "Sk") and c not in "<>{}\\")
@@ -506,7 +623,7 @@ jobs:
               """Mesmo texto que spokenStation() do site: 'Você está ouvindo <rádio>, de <lugar>.'"""
               n = re.sub(r"^\.", "ponto ", name)
               n = re.sub(r"\s*\((?:via|iHeart)[^)]*\)", "", n, flags=re.I).replace("!", "")
-              return f"Você está ouvindo {n}{', de ' + place if place and place != 'Web' else ''}."
+              return f"Você está ouvindo {n}{', ' + PLACE_PREP.get(place, 'de') + ' ' + place if place and place != 'Web' else ''}."
 
           # ---------- Rede ----------
 
@@ -615,6 +732,8 @@ jobs:
               if item["tab"] in CITY_TABS and isinstance(item.get("freq"), (int, float)) and 87.5 <= item["freq"] <= 108: out["freq"] = float(item["freq"])
               if isinstance(item.get("br"), bool): out["br"] = item["br"]
               if item["tab"] == "fora": out["sport"] = item.get("esporte") is True
+              if item.get("regiao") in ("asia", "oceania"): out["regiao"] = item["regiao"]           # v43
+              if item["tab"] == "fora" and item.get("rock") is True: out["rock"] = True
               return out
 
           def load_state():
@@ -649,6 +768,9 @@ jobs:
               out = {k: s[k] for k in ("id", "name", "tab", "genre", "place", "url", "codec", "addedAt") if s.get(k)}
               out["br"] = br_of(s)
               if s.get("tab") == "fora" and sport_of(s): out["esporte"] = True   # v42: aparece também na aba Esportes do site
+              if lane_of(s):                                                      # v43: rock e metalcore da Ásia e da Oceania
+                  out["regiao"] = regiao_of(s)
+                  if s.get("tab") == "fora": out["rock"] = True                  # aparece também na aba Rock do site
               if s.get("bitrate"): out["bitrate"] = s["bitrate"]
               if s.get("tab") in CITY_TABS and s.get("freq"): out["freq"] = s["freq"]
               out["fala"] = fala_of(s["name"], s["place"])
@@ -668,6 +790,8 @@ jobs:
 
           QUERIES = ([{"tag": t, "limit": 500} for t in ("rnb", "r&b", "soul", "hip hop", "urban", "trap", "rap")]
                      + [{"tag": t, "limit": 500} for t in ("rock", "metal", "alternative", "punk")]
+                     # v43: Ásia e Oceania, país por país (todas as rádios do país; o rock e o metalcore são separados em lane_info)
+                     + [{"countrycode": c, "limit": 2500 if c == "AU" else 800} for c in LANE]
                      + [{"tag": t, "limit": 400} for t in ("sports", "deportes", "esportes", "futbol")]
                      # v42: esporte do Brasil (rádios de futebol e jornalismo esportivo de todo o país)
                      + [{"countrycode": "BR", "tag": t, "limit": 300} for t in ("futebol", "esportes", "esporte", "sports", "soccer", "football")]
@@ -697,27 +821,55 @@ jobs:
           ]
           PALPITES_DAYS = 7
 
-          def try_palpites(state, keys, taken, deadline):
-              """Testa os palpites (1 vez por semana, ou na hora se a lista mudar). Devolve (rádios que tocaram, nomes testados ou None)."""
-              cfg = hashlib.sha1(json.dumps(PALPITES, ensure_ascii=False).encode()).hexdigest()[:10]
-              info = state.get("palpites") or {}
+          # v43: rádios de rock da Austrália e da Nova Zelândia que estão na StreamTheWorld (a única plataforma que toca na AVD), com os
+          # endereços listados em diretórios públicos de rádio (dez/2026). Uma vez por semana o GitHub confere cada uma; só entram as que
+          # tocam (entram na aba Rock internacional, grupo Ásia e Oceania, dentro da cota RADIOS_ASIA_OCEANIA_MAXIMO).
+          ROCK_STW = [
+              ("Radio Hauraki", "NZ", "Rock", ["NZME_04AAC", "NZME_14AAC", "NZME_34AAC", "NZME_24AAC"]),
+              ("Gold NZ", "NZ", "Classic rock", ["NZME_05AAC"]),
+              ("Totally Radio Rock", "AU", "Rock", ["T_RAD_ROCK_S01AAC", "T_RAD_ROCK_S01"]),
+              ("Totally Radio Edge", "AU", "Alternativo", ["TOTALLY_RADIO_EDGE_S01AAC", "TOTALLY_RADIO_EDGE_S01"]),
+              ("Power100", "AU", "Rock", ["TOW_POWER100AAC"]),
+          ]
+
+          def try_guesses(state, keys, taken, deadline, guesses, skey, make, seen_names=None):
+              """Confere uma lista de pontos de montagem da StreamTheWorld (1 vez por semana, ou na hora se a lista mudar).
+              Devolve (rádios que tocaram, nomes testados ou None). make(entrada, montagem) monta a rádio a conferir."""
+              cfg = hashlib.sha1(json.dumps(guesses, ensure_ascii=False).encode()).hexdigest()[:10]
+              info = state.get(skey) or {}
               if info.get("cfg") == cfg and time.time() - parse_iso(info.get("at")) < PALPITES_DAYS * 86400: return [], None
               found, tried = [], 0
-              for name, place, genre, mounts in PALPITES:
+              for g in guesses:
                   if time.time() > deadline: return found, None          # sem tempo: tenta de novo na próxima execução
-                  for mount in mounts:
+                  for mount in g[-1]:
                       key = key_of(mount)
                       if key in keys or key in taken: break                 # já está no site (ou já foi achada)
                       if key in state.get("rejected", {}): continue          # saiu há pouco por falta de áudio
+                      st = make(g, mount)
+                      if seen_names is not None and name_key(st["name"], st["place"]) in seen_names: break   # mesma rádio já achada no diretório
                       tried += 1
-                      ok, why, upd = verify({"mount": mount, "ext": "aac", "name": name, "place": place, "tab": "sports", "genre": genre})
+                      ok, why, upd = verify(st)
                       if ok:
-                          upd.update(key=key, id=slug(key), br=True, sport=True, palpite=True, addedAt=now_iso(), okAt=now_iso(), fails=0)
+                          upd.update(key=key, id=slug(key), palpite=True, addedAt=now_iso(), okAt=now_iso(), fails=0)
                           upd.pop("ext", None)
                           found.append(upd); taken.add(key)
+                          if seen_names is not None: seen_names.add(name_key(upd["name"], upd["place"]))
                           break
-              state["palpites"] = {"cfg": cfg, "at": now_iso(), "found": [s["name"] for s in found], "tried": tried}
+              state[skey] = {"cfg": cfg, "at": now_iso(), "found": [s["name"] for s in found], "tried": tried}
               return found, tried
+
+          def try_palpites(state, keys, taken, deadline):
+              """v42: palpites de rádios de esporte do Brasil (aba Esportes)."""
+              return try_guesses(state, keys, taken, deadline, PALPITES, "palpites",
+                                 lambda g, mount: {"mount": mount, "ext": "aac", "name": g[0], "place": g[1], "tab": "sports", "genre": g[2], "br": True, "sport": True})
+
+          def try_rock_stw(state, keys, taken, deadline, seen_names):
+              """v43: rádios de rock da Austrália e da Nova Zelândia na StreamTheWorld (aba Rock internacional, grupo Ásia e Oceania)."""
+              guesses = [g for g in ROCK_STW if g[1] in LANE]
+              return try_guesses(state, keys, taken, deadline, guesses, "rockAsiaOceania",
+                                 lambda g, mount: {"mount": mount, "ext": "aac" if mount.upper().endswith("AAC") else "mp3", "name": g[0],
+                                                   "place": COUNTRY_PT.get(g[1], g[1]), "tab": "rock", "genre": g[2], "br": False,
+                                                   "regiao": LANE[g[1]], "cc": g[1]}, seen_names)
 
           def web_candidate(r):
               """Rádio de outro servidor para a aba "Fora da empresa" (só https, áudio direto, conferida pelo diretório)."""
@@ -726,20 +878,26 @@ jobs:
               if r.get("lastcheckok") not in (1, True) or r.get("hls") in (1, True): return None
               codec = (r.get("codec") or "").upper()
               if codec not in ("MP3", "AAC", "AAC+"): return None
-              tab = classify(r)
+              lane = lane_info(r)                                  # v43: rock e metalcore da Ásia e da Oceania
+              tab = "rock" if lane else classify(r)
               name = clean_name(r.get("name"))
               if not tab or len(name) < 2: return None
               clicks = int(r.get("clickcount") or 0) + int(r.get("votes") or 0) // 10
-              return {"key": web_key(url), "mount": None, "url": url, "tab": "fora", "name": name, "genre": genre_of(tab, r),
-                      "place": place_of(r), "clicks": clicks, "codec": "MP3" if codec == "MP3" else "AAC",
-                      "br": (r.get("countrycode") or "").upper() == "BR", "sport": tab == "sports",
-                      "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None}
+              c = {"key": web_key(url), "mount": None, "url": url, "tab": "fora", "name": name, "genre": lane["genre"] if lane else genre_of(tab, r),
+                   "place": place_of(r), "clicks": clicks, "codec": "MP3" if codec == "MP3" else "AAC",
+                   "br": (r.get("countrycode") or "").upper() == "BR", "sport": tab == "sports",
+                   "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None}
+              if lane: c.update(lane=True, rock=True, regiao=lane["regiao"], cc=lane["cc"], focus=lane["focus"])
+              return c
 
           def candidates():
               """Rádios do diretório, já com aba, gênero e lugar: da StreamTheWorld (abas normais) e de outros servidores
               (aba "Fora da empresa"). None se o diretório não respondeu."""
-              pool, answered = {}, 0
-              for params in QUERIES:
+              pool, answered, t0 = {}, 0, time.time()
+              for i, params in enumerate(QUERIES):
+                  if time.time() - t0 > SEARCH_MAX_S:                # diretório lento: segue com o que já achou
+                      print(f"::warning title=Rádios novas::busca no diretório passou de {SEARCH_MAX_S} s; {len(QUERIES) - i} buscas ficaram para a próxima vez")
+                      break
                   rows = radio_browser(params)
                   if rows is None: continue
                   answered += 1
@@ -750,7 +908,8 @@ jobs:
                           c = web_candidate(r)
                           if c and (c["key"] not in pool or c["clicks"] > pool[c["key"]]["clicks"]): pool[c["key"]] = c
                           continue
-                      tab = classify(r)
+                      lane = lane_info(r)                          # v43: rock e metalcore da Ásia e da Oceania vão para a aba Rock
+                      tab = "rock" if lane else classify(r)
                       name = clean_name(r.get("name"))
                       if not tab or len(name) < 2: continue
                       freq, genre_tab = None, tab
@@ -761,14 +920,19 @@ jobs:
                       clicks = int(r.get("clickcount") or 0) + int(r.get("votes") or 0) // 10
                       codec = (r.get("codec") or "").upper()
                       ext = "aac" if ("AAC" in mount.upper() or mount.upper().endswith("_ADP") or "AAC" in codec) else "mp3"
-                      c = {"key": key, "mount": mount, "ext": ext, "tab": tab, "name": name, "genre": genre_of(genre_tab, r), "place": place_of(r),
-                           "clicks": clicks, "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None,
+                      c = {"key": key, "mount": mount, "ext": ext, "tab": tab, "name": name, "genre": lane["genre"] if lane else genre_of(genre_tab, r),
+                           "place": place_of(r), "clicks": clicks,
+                           "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None,
                            "br": (r.get("countrycode") or "").upper() == "BR", "sport": genre_tab == "sports"}
+                      if lane: c.update(lane=True, regiao=lane["regiao"], cc=lane["cc"], focus=lane["focus"])
                       if freq: c["freq"] = freq
                       if key not in pool or clicks > pool[key]["clicks"]: pool[key] = c
               if not answered: return None
               web = sum(1 for c in pool.values() if c["tab"] == "fora")
+              lane = [c for c in pool.values() if c.get("lane")]
               print(f"Radio Browser: {answered}/{len(QUERIES)} buscas responderam; {len(pool) - web} rádios da StreamTheWorld e {web} de outros servidores encontradas.")
+              print(f"  Rock e metalcore da Ásia e da Oceania no diretório: {len(lane)} ({sum(1 for c in lane if c.get('mount'))} na StreamTheWorld, "
+                    f"{sum(1 for c in lane if c['focus'] == 0)} de metalcore).")
               return list(pool.values())
 
           def slug(key):
@@ -837,22 +1001,55 @@ jobs:
                           s["tab"] = city
                           f = freq_of(s.get("name"))
                           if f: s["freq"] = f
-              # Limite por aba diminuiu: ficam as mais antigas (as que o ouvinte já conhece).
-              per_tab = {t: sorted([s for s in kept if s["tab"] == t], key=lambda s: parse_iso(s.get("addedAt"))) for t in TABS}
-              kept = [s for t in TABS for s in per_tab[t][:MAX_TAB]]
+              # v43: países da Ásia e da Oceania em português nas rádios guardadas antes ("Japan" -> "Japão"; a fala vira "do Japão").
+              for s in kept:
+                  pt = PLACE_PT.get(re.sub(r"\s+", " ", fold(s.get("place") or "")).strip())
+                  if pt: s["place"] = pt
+              # Limite por aba diminuiu: ficam as mais antigas (as que o ouvinte já conhece). v43: rock da Ásia e da Oceania tem limite próprio.
+              per_tab = {t: sorted([s for s in kept if s["tab"] == t and not lane_of(s)], key=lambda s: parse_iso(s.get("addedAt"))) for t in TABS}
+              lane_kept = sorted([s for s in kept if lane_of(s)], key=lambda s: parse_iso(s.get("addedAt")))[:ASIA_MAX]
+              kept = [s for t in TABS for s in per_tab[t][:MAX_TAB]] + lane_kept
 
               # 2) Procura rádios novas para cada aba.
               added = {t: [] for t in TABS}
-              pool = candidates() if PER_DAY > 0 else []
+              t_search = time.time()
+              pool = candidates() if PER_DAY > 0 or ASIA_PER_DAY > 0 else []
+              deadline = min(started + HARD_STOP_S, deadline + (time.time() - t_search))   # o tempo da busca no diretório não conta
               now = time.time()
               state["rejected"] = {k: v for k, v in state["rejected"].items() if now - parse_iso(v) < RETRY_DAYS * 86400}
               taken = {s["key"] for s in kept} | {s["key"] for s in removed}
               seen_names = set(names) | {name_key(s["name"], s["place"]) for s in kept}
+              fresh = lambda c: (c["key"] not in keys and c["key"] not in taken and c["key"] not in state["rejected"]
+                                 and re.sub(r"[^a-z0-9]+", "", fold(c["name"])) not in names and name_key(c["name"], c["place"]) not in seen_names)
+
+              # v43: gatilho do rock e do metalcore da Ásia e da Oceania (cota própria, conferida antes das abas para sempre ter tempo).
+              added_lane = []
+              lane_room = min(ASIA_PER_DAY, ASIA_MAX - sum(1 for s in kept if lane_of(s)))
+              if lane_room > 0 and pool:
+                  queue, tried = lane_queue([c for c in pool if c.get("lane") and fresh(c)]), 0
+                  while queue and len(added_lane) < lane_room and tried < 60 and time.time() < deadline:
+                      n = max(4, (lane_room - len(added_lane)) * 2)
+                      batch, queue = queue[:n], queue[n:]
+                      tried += len(batch)
+                      for c, res in zip(batch, run_parallel(batch, verify, deadline)):
+                          if res is None: continue
+                          ok, why, upd = res
+                          if not ok:
+                              state["rejected"][c["key"]] = now_iso(); continue
+                          nk = name_key(c["name"], c["place"])
+                          if len(added_lane) >= lane_room or nk in seen_names or c["key"] in taken: continue
+                          upd.update(id=slug(c["key"]), addedAt=now_iso(), okAt=now_iso(), fails=0)
+                          for k in ("clicks", "ext", "lane", "focus"): upd.pop(k, None)
+                          added_lane.append(upd); taken.add(c["key"]); seen_names.add(nk)
+              # v43: rock da Austrália e da Nova Zelândia na StreamTheWorld (1 vez por semana); só entram as que tocam.
+              lane_left = ASIA_MAX - sum(1 for s in kept if lane_of(s)) - len(added_lane)
+              rock_stw, rock_stw_tried = try_rock_stw(state, keys, taken, deadline, seen_names) if lane_left > 0 and ASIA_PER_DAY > 0 else ([], None)
+              added_lane.extend(rock_stw[: max(0, lane_left)])
+
               for t in TABS:
-                  room = min(PER_DAY, MAX_TAB - sum(1 for s in kept if s["tab"] == t))
+                  room = min(PER_DAY, MAX_TAB - sum(1 for s in kept if s["tab"] == t and not lane_of(s)))
                   if room <= 0 or not pool: continue
-                  queue = sorted([c for c in pool if c["tab"] == t and c["key"] not in keys and c["key"] not in taken and c["key"] not in state["rejected"]
-                                  and re.sub(r"[^a-z0-9]+", "", fold(c["name"])) not in names and name_key(c["name"], c["place"]) not in seen_names],
+                  queue = sorted([c for c in pool if c["tab"] == t and not c.get("lane") and fresh(c)],
                                  key=lambda c: (0 if c.get("br") and (t != "fora" or c.get("sport")) else 1, -c["clicks"], c["name"]))   # v42: esporte do Brasil primeiro
                   tried = 0
                   while queue and len(added[t]) < room and tried < 40 and time.time() < deadline:
@@ -869,10 +1066,11 @@ jobs:
                           for k in ("clicks", "ext"): upd.pop(k, None)
                           added[t].append(upd); taken.add(c["key"]); seen_names.add(nk)
               # v42: palpites de rádios de esporte do Brasil na StreamTheWorld (1 vez por semana); só entram as que tocam.
-              room_sports = MAX_TAB - sum(1 for s in kept if s["tab"] == "sports") - len(added["sports"])
+              room_sports = MAX_TAB - sum(1 for s in kept if s["tab"] == "sports" and not lane_of(s)) - len(added["sports"])
               pal, pal_tried = try_palpites(state, keys, taken, deadline) if room_sports > 0 else ([], None)
               added["sports"].extend(pal[: max(0, room_sports)])
               for t in TABS: kept.extend(added[t])
+              kept.extend(added_lane)
 
               # 3) Grava o estado, publica e resume.
               ok_search = pool is not None
@@ -882,12 +1080,13 @@ jobs:
               state["versao"] = SEARCH_V
               state["nextAt"] = now_iso(time.time() + (EVERY_H if ok_search else min(EVERY_H, 3)) * 3600)
               hist = state.setdefault("history", [])
-              hist.append({"at": state["searchedAt"], "added": {t: [s["name"] for s in added[t]] for t in TABS if added[t]}, "removed": [s["name"] for s in removed]})
+              hist.append({"at": state["searchedAt"], "added": {t: [s["name"] for s in added[t]] for t in TABS if added[t]}, "removed": [s["name"] for s in removed],
+                           "asiaOceania": [s["name"] for s in added_lane]})
               state["history"] = hist[-30:]
               pub = publish(state, keys)
               STATE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
               set_output(True)
-              total_new = sum(len(v) for v in added.values())
+              total_new = sum(len(v) for v in added.values()) + len(added_lane)
               print(f"Rádios novas: +{total_new} hoje, {len(removed)} retiradas, {len(pub)} publicadas ({time.time() - started:.0f} s).")
               for t in TABS:
                   if added[t]: print(f"  {TAB_NAME[t]}: " + ", ".join(f"{s['name']} ({s['place']})" for s in added[t]))
@@ -897,6 +1096,20 @@ jobs:
                           f"{'confirmadas: ' + ', '.join(s['name'] for s in pal) if pal else 'nenhuma confirmada desta vez'} (próximo teste em {PALPITES_DAYS} dias).") if pal_tried is not None else ""
               print(f"  Esporte do Brasil descoberto no site: {br_sports} rádios.")
               if pal_line: print("  " + pal_line)
+              # v43: rock e metalcore da Ásia e da Oceania
+              lane_pub = [s for s in pub if lane_of(s)]
+              lane_new = ", ".join(f"{s['name']} ({s['place']}, {s['genre']})" for s in added_lane) or "nenhuma"
+              by_place = {}
+              for s in lane_pub: by_place[s["place"]] = by_place.get(s["place"], 0) + 1
+              places_txt = ", ".join(f"{p} {n}" for p, n in sorted(by_place.items(), key=lambda x: (-x[1], x[0]))) or "nenhuma ainda"
+              lane_line = (f"Rock e metalcore da Ásia e da Oceania (v43): +{len(added_lane)} hoje ({lane_new}); {len(lane_pub)} no site "
+                           f"({sum(1 for s in lane_pub if s['tab'] == 'rock')} tocam na AVD, {sum(1 for s in lane_pub if s['tab'] == 'fora')} só fora da empresa; "
+                           f"{sum(1 for s in lane_pub if s.get('genre') == 'Metalcore')} de metalcore). Por país: {places_txt}. Até {ASIA_PER_DAY} novas por dia, no máximo {ASIA_MAX}.")
+              rock_found = ", ".join(s["name"] for s in rock_stw) or "nenhuma nova desta vez"
+              rock_line = (f"Rock da Austrália e da Nova Zelândia na StreamTheWorld: {rock_stw_tried} endereços testados; confirmadas: {rock_found} "
+                           f"(próximo teste em {PALPITES_DAYS} dias).") if rock_stw_tried is not None else ""
+              print("  " + lane_line)
+              if rock_line: print("  " + rock_line)
               if not ok_search: print("::warning title=Rádios novas::o diretório Radio Browser não respondeu; nova tentativa em 3 horas.")
               if os.environ.get("GITHUB_STEP_SUMMARY"):
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -912,6 +1125,8 @@ jobs:
                           f.write("\nO diretório Radio Browser não respondeu; nova tentativa em 3 horas.\n")
                       f.write(f"\nEsporte do Brasil (v42): {br_sports} rádios descobertas no site (abas Esportes e Fora da empresa); elas passam na frente na busca diária.\n")
                       if pal_line: f.write("\n" + pal_line + "\n")
+                      f.write("\n" + lane_line + "\n")
+                      if rock_line: f.write("\n" + rock_line + "\n")
                       f.write("\nNas abas normais só entram rádios da StreamTheWorld (as que tocam na rede da empresa); em \"Fora da empresa\", rádios de outros servidores (https). Todas responderam com áudio a partir do GitHub.\n")
               return 0
 
