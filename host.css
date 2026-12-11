@@ -31,6 +31,8 @@
 #cw-host .cw-controls button{ flex:1 1 30%; background:transparent; color:var(--cw-cyan); border:1px solid var(--cw-cyan); padding:6px 6px; font:inherit; font-size:.62rem; letter-spacing:.1em; text-transform:uppercase; cursor:pointer; }
 #cw-host .cw-controls button:hover{ background:rgba(0,240,255,.12); box-shadow:0 0 10px rgba(0,240,255,.5); }
 #cw-host .cw-controls button:focus-visible{ outline:2px solid var(--cw-yellow); outline-offset:2px; }
+#cw-host .cw-controls button.cw-mute{ flex:1 1 100%; }
+#cw-host .cw-controls button.cw-mute[aria-pressed="true"]{ color:var(--cw-red, #ff3b5c); border-color:var(--cw-red, #ff3b5c); }
 
 /* ===== Encaixe na página da Cyberwave Radio (acrescentado na integração) ===== */
 /* Guarda da apresentadora enquanto o painel do jornal não está na tela (painel oculto). */

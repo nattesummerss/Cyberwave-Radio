@@ -134,8 +134,30 @@
   // Os botões do cartão não disparam também o aceno de "toque na apresentadora".
   root.querySelector('.cw-controls').addEventListener('pointerdown', e => e.stopPropagation());
 
-  // Giro automático: com o site aberto, quem faz é o painel (opção "Voz automática").
-  setInterval(() => { if (!site()) readNews(); }, 30 * 60 * 1000);
+  // ---------- Modo silencioso (v46): ela só fala quando o ouvinte pede ----------
+  // Mesma escolha do painel CW NEWS (guardada no navegador em radio.andra-voz: "0" = silenciosa).
+  const VOICE_KEY = 'radio.andra-voz';
+  const muteBtn = root.querySelector('#cw-btn-mute');
+  function localAuto() { try { return localStorage.getItem(VOICE_KEY) !== '0'; } catch (e) { return true; } }
+  function showMute(on) {
+    if (!muteBtn) return;
+    muteBtn.setAttribute('aria-pressed', on ? 'false' : 'true');
+    muteBtn.textContent = on ? 'Modo silencioso: desligado' : 'Modo silencioso: ligado';
+    muteBtn.title = on ? 'Ligar: a ANDRA-18 para de falar agora e só fala quando você pedir (Apresentar, Notícias ou pergunta)'
+                       : 'Desligar: ela volta a anunciar a rádio e as músicas, ler plantões e fazer o giro de notícias';
+  }
+  function stopTalking() { const s = site(); if (s) s.stop(); synth && synth.cancel(); root.classList.remove('is-talking'); duckMusic(false); if (rig()) rig().setTalking(false); }
+  if (muteBtn) muteBtn.addEventListener('click', () => {
+    const s = site();
+    const on = !(s ? s.autoVoice() : localAuto());   // novo valor da voz automática
+    if (s && s.setAutoVoice) s.setAutoVoice(on);
+    else { try { localStorage.setItem(VOICE_KEY, on ? '1' : '0'); } catch (e) {} if (!on) stopTalking(); showMute(on); }
+  });
+  document.addEventListener('cw:autovoice', e => showMute(!(e.detail && e.detail.on === false)));
+  showMute(localAuto());
+
+  // Giro automático: com o site aberto, quem faz é o painel; sem ele, só fora do modo silencioso.
+  setInterval(() => { if (!site() && localAuto()) readNews(); }, 30 * 60 * 1000);
 
   // ---------- Integrações com o player ----------
   document.addEventListener('cw:trackchange', e => {
