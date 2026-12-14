@@ -1,25 +1,153 @@
 {
   "name": "Cyberwave Radio",
   "short_name": "Cyberwave",
-  "description": "Rádios brasileiras e internacionais ao vivo, podcasts, audiolivros e a apresentadora ANDRA-18.",
+  "description": "Rádios do Brasil e do mundo ao vivo (com rádios do Japão, da Coreia e por região), podcasts e audiolivros para ouvir offline e a apresentadora virtual ANDRA-18.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "any",
   "lang": "pt-BR",
   "dir": "ltr",
   "background_color": "#050505",
   "theme_color": "#050505",
-  "categories": ["music", "entertainment", "news"],
+  "categories": [
+    "music",
+    "entertainment",
+    "news"
+  ],
+  "prefer_related_applications": false,
+  "launch_handler": {
+    "client_mode": [
+      "navigate-existing",
+      "auto"
+    ]
+  },
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "screenshots/celular-radios.jpg",
+      "sizes": "1080x1920",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Rádios ao vivo com a apresentadora ANDRA-18"
+    },
+    {
+      "src": "screenshots/celular-regioes.jpg",
+      "sizes": "1080x1920",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Rádios por região: Japão, Coreia, estados do Brasil e mais"
+    },
+    {
+      "src": "screenshots/celular-podcasts.jpg",
+      "sizes": "1080x1920",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Podcasts e audiolivros para baixar e ouvir offline"
+    },
+    {
+      "src": "screenshots/computador.jpg",
+      "sizes": "1920x1080",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Cyberwave Radio no computador"
+    }
   ],
   "shortcuts": [
-    { "name": "Podcasts", "url": "./#podcasts", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Audiolivros", "url": "./#audiolivros", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Músicas", "url": "./#musicas", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
-  ]
+    {
+      "name": "Rádios por região",
+      "short_name": "Por região",
+      "url": "./?aba=regioes#sintonizador",
+      "icons": [
+        {
+          "src": "icons/atalho-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Podcasts",
+      "url": "./#podcasts",
+      "icons": [
+        {
+          "src": "icons/atalho-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Audiolivros",
+      "url": "./#audiolivros",
+      "icons": [
+        {
+          "src": "icons/atalho-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Músicas offline",
+      "short_name": "Músicas",
+      "url": "./#musicas",
+      "icons": [
+        {
+          "src": "icons/atalho-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "share_target": {
+    "action": "./?compartilhar=1",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "arquivos",
+          "accept": [
+            "audio/*",
+            ".mp3",
+            ".m4a",
+            ".aac",
+            ".ogg",
+            ".opus",
+            ".wav",
+            ".flac"
+          ]
+        }
+      ]
+    }
+  }
 }
