@@ -9,11 +9,14 @@
 # A cada execução, a aba Actions mostra um resumo com o status de cada fonte.
 # Uma vez por dia o GitHub também procura rádios novas para as abas (radios-extras.json; ver o passo
 # "Descobrir rádios novas", todas as abas desde a v34; desde a v42 as rádios de esporte do Brasil passam na frente; desde a v43
-# há um gatilho próprio de rock e metalcore da Ásia e da Oceania). A cada 6 horas atualiza os episódios da seção Podcasts
+# há um gatilho próprio de rock e metalcore da Ásia e da Oceania; desde a v49, um gatilho por localidade para a aba "Por região",
+# com Japão, Coreia do Sul, estados do Brasil e outros países, inclusive rádios em HLS). A cada 6 horas atualiza os episódios da seção Podcasts
 # (podcasts.json) e, a cada 7 dias, procura podcasts e audiolivros novos cujo áudio toca na rede da empresa (AVD);
 # desde a v41 são 146 buscas em 12 abas, feitas aos poucos, e os programas achados se acumulam.
 # Se uma execução falhar, a próxima (a cada 15 minutos) publica de novo sozinha. Para não esperar, use
 # Actions → "Cyberwave Radio - site e notícias" → Run workflow; "Re-run jobs" também funciona (v28).
+# v50: uma execução não interrompe mais a outra (a nova espera a atual terminar e publicar), e as rádios descobertas
+# não somem do site quando a busca falha ou passa do tempo (a lista anterior continua publicada).
 
 name: Cyberwave Radio - site e notícias
 
@@ -29,13 +32,16 @@ permissions:
   pages: write
   id-token: write
 
+# v50: a execução em andamento termina e publica; a próxima espera na fila (antes, a cada 15 minutos uma execução nova
+# interrompia a anterior, e uma execução longa, como a primeira busca de rádios depois de uma versão nova, podia nunca terminar).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -269,6 +275,11 @@ jobs:
       #   RADIOS_ASIA_OCEANIA_POR_DIA       quantas rádios novas da Ásia e da Oceania a cada busca (padrão 6; 0 = desliga o gatilho)
       #   RADIOS_ASIA_OCEANIA_MAXIMO        limite dessas rádios no site (padrão 80)
       #   RADIOS_ASIA_OCEANIA_OUTROS_PAISES países da Ásia a mais, em código de 2 letras (ex.: PH, ID = Filipinas e Indonésia)
+      # v49: gatilho por localidade (aba "Por região" do site), sem separar por estilo: Japão, Coreia do Sul, Paraná, Santa Catarina,
+      # Rio Grande do Sul, Paraíba, Ceará, Alasca, Rússia, Itália, Inglaterra e França. Cota própria por lugar; aceita HLS (.m3u8).
+      #   RADIOS_POR_LOCALIDADE_POR_DIA quantas rádios novas de cada lugar a cada busca (padrão 8; 0 = desliga o gatilho)
+      #   RADIOS_POR_LOCALIDADE_MAXIMO  limite de rádios de cada lugar no site (padrão 40)
+      #   RADIOS_LOCALIDADES_A_MAIS     lugares a mais: países em 2 letras (DE, ES) ou estados do Brasil (BR-BA, BR-PE)
       - name: Restaurar as rádios descobertas
         uses: actions/cache/restore@v5
         with:
@@ -279,7 +290,7 @@ jobs:
       - name: Descobrir rádios novas (a cada 24 h)
         id: descobrir
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 12
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
           RADIOS_NOVAS_POR_DIA: ${{ vars.RADIOS_NOVAS_POR_DIA }}
@@ -288,6 +299,9 @@ jobs:
           RADIOS_ASIA_OCEANIA_POR_DIA: ${{ vars.RADIOS_ASIA_OCEANIA_POR_DIA }}
           RADIOS_ASIA_OCEANIA_MAXIMO: ${{ vars.RADIOS_ASIA_OCEANIA_MAXIMO }}
           RADIOS_ASIA_OCEANIA_OUTROS_PAISES: ${{ vars.RADIOS_ASIA_OCEANIA_OUTROS_PAISES }}
+          RADIOS_POR_LOCALIDADE_POR_DIA: ${{ vars.RADIOS_POR_LOCALIDADE_POR_DIA }}
+          RADIOS_POR_LOCALIDADE_MAXIMO: ${{ vars.RADIOS_POR_LOCALIDADE_MAXIMO }}
+          RADIOS_LOCALIDADES_A_MAIS: ${{ vars.RADIOS_LOCALIDADES_A_MAIS }}
         run: |
           cat > /tmp/descobrir.py <<'SCRIPT'
           # Descobre rádios novas para TODAS as abas do site, uma vez a cada 24 h (variável RADIOS_NOVAS_A_CADA_HORAS).
@@ -305,6 +319,15 @@ jobs:
           # primeiro e um país de cada vez; da StreamTheWorld entram na aba Rock internacional (tocam na AVD), de outros servidores em
           # "Fora da empresa" com a marca rock (o site mostra também na aba Rock). Uma vez por semana confere rádios de rock da
           # Austrália e da Nova Zelândia que estão na StreamTheWorld (ROCK_STW).
+          # v49: gatilho por localidade (aba "Por região" do site), sem separar por estilo: Japão, Coreia do Sul, Paraná, Santa Catarina,
+          # Rio Grande do Sul, Paraíba, Ceará, Alasca, Rússia, Itália, Inglaterra e França (e lugares a mais pela variável
+          # RADIOS_LOCALIDADES_A_MAIS). Cota própria por lugar (RADIOS_POR_LOCALIDADE_POR_DIA / _MAXIMO), um lugar de cada vez; aceita HLS
+          # (.m3u8, conferido lista por lista até o primeiro trecho de áudio), que o Chrome e o Edge novos, o Android e o iPhone tocam
+          # direto. Uma vez por semana confere palpites de rádios desses lugares na StreamTheWorld (LOCAL_STW: tocam na AVD).
+          # v50: as rádios descobertas não somem mais do site por causa de uma busca que falhou. A lista atual é publicada logo no
+          # começo (se a busca cair ou passar do tempo, o site continua com ela); sem a lista guardada e sem conseguir ler a do site,
+          # a busca fica para a próxima vez (antes começava do zero); se mais da metade das rádios de um tipo falhar na mesma
+          # conferência, é problema de rede do GitHub e ninguém sai; a conferência em paralelo para de verdade no fim do prazo.
           import concurrent.futures as cf, gzip, hashlib, json, os, re, socket, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
           socket.setdefaulttimeout(20)
           from datetime import datetime, timezone
@@ -329,12 +352,14 @@ jobs:
           TAB_NAME = {"sp": "São Paulo", "rj": "Rio de Janeiro", "bh": "Belo Horizonte", "rnb": "R&B", "rock": "Rock internacional", "sports": "Esportes",
                       "intl": "Internacionais", "web": "Web e outras cidades", "fora": "Fora da empresa"}
           CITY_TABS = ("sp", "rj", "bh")
-          SEARCH_V = 43     # versão da busca (v42: esporte do Brasil; v43: rock e metalcore da Ásia e da Oceania). Mudou = busca já, sem esperar as 24 h.
+          SEARCH_V = 49     # versão da busca (v42: esporte do Brasil; v43: rock e metalcore da Ásia e da Oceania; v49: por localidade). Mudou = busca já.
           RETRY_DAYS = 14   # candidata que falhou só é tentada de novo depois disso
           MAX_FAILS = 3     # buscas seguidas sem áudio até a rádio sair
-          BUDGET_S = 300    # tempo máximo de conferência por execução (o tempo da busca no diretório não conta)
-          HARD_STOP_S = 360 # teto da execução inteira (o passo do GitHub para em 8 minutos)
-          SEARCH_MAX_S = 150 # teto da busca no diretório (as buscas que sobrarem ficam para a próxima vez)
+          BUDGET_S = 360    # tempo máximo de conferência por execução (o tempo da busca no diretório não conta)
+          HARD_STOP_S = 480 # teto da execução inteira (o passo do GitHub para em 12 minutos; v50: 8 minutos, para sobrar folga)
+          SHAKY_SHARE = 0.5 # v50: mais da metade das rádios de um tipo sem áudio na mesma conferência = problema de rede, ninguém sai
+          SHAKY_MIN = 10    # ... contando só tipos com pelo menos 10 rádios conferidas
+          SEARCH_MAX_S = 200 # teto da busca no diretório (as buscas que sobrarem ficam para a próxima vez)
 
           # v43: rock e metalcore da Ásia e da Oceania, com cota diária própria (não usa a cota das abas).
           ASIA_PER_DAY = int(num("RADIOS_ASIA_OCEANIA_POR_DIA", 6, 0, 30))
@@ -352,6 +377,7 @@ jobs:
           WEB_URL_OK = re.compile(r"^https://(?![^/]*streamtheworld\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?::\d{2,5})?/[^\s\"'<>\\{}|^`]{0,250}$")
           TOKEN_Q = re.compile(r"token|signature|expires|sig=|auth|session|key=|password|passwd", re.I)
           PLAYLIST_EXT = re.compile(r"\.(m3u8?|pls|asx|xspf)(\?|$)", re.I)
+          HLS_EXT = re.compile(r"\.m3u8(\?|$)", re.I)   # v49: HLS (só no gatilho por localidade)
           ID_OK = re.compile(r"^extra-[a-z0-9-]{2,60}$")
 
           def now_iso(t=None): return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -425,11 +451,72 @@ jobs:
                         "PF": "Polinésia Francesa", "WS": "Samoa", "TO": "Tonga", "VU": "Vanuatu", "SB": "Ilhas Salomão", "GU": "Guam",
                         "AS": "Samoa Americana", "MP": "Ilhas Marianas do Norte", "CK": "Ilhas Cook", "FM": "Micronésia", "PW": "Palau",
                         "PH": "Filipinas", "ID": "Indonésia", "SG": "Singapura", "MY": "Malásia", "TW": "Taiwan", "HK": "Hong Kong", "VN": "Vietnã",
-                        "CN": "China", "IN": "Índia"}
+                        "CN": "China", "IN": "Índia",
+                        # v49: gatilho por localidade
+                        "RU": "Rússia", "AT": "Áustria", "CH": "Suíça", "SE": "Suécia", "NO": "Noruega", "DK": "Dinamarca", "FI": "Finlândia",
+                        "PL": "Polônia", "GR": "Grécia", "TR": "Turquia", "UA": "Ucrânia", "CZ": "Tchéquia", "HU": "Hungria", "RO": "Romênia",
+                        "IL": "Israel", "EG": "Egito", "MA": "Marrocos", "NG": "Nigéria", "AO": "Angola", "MZ": "Moçambique", "CV": "Cabo Verde"}
           # v43: "Você está ouvindo X, do Japão" (e não "de Japão"). Os demais lugares continuam com "de".
           PLACE_PREP = {"Japão": "do", "Coreia do Sul": "da", "Tailândia": "da", "Austrália": "da", "Nova Zelândia": "da", "Papua-Nova Guiné": "da",
                         "Nova Caledônia": "da", "Polinésia Francesa": "da", "Ilhas Salomão": "das", "Samoa Americana": "da", "Ilhas Marianas do Norte": "das",
-                        "Ilhas Cook": "das", "Micronésia": "da", "Filipinas": "das", "Indonésia": "da", "Malásia": "da", "Vietnã": "do", "China": "da", "Índia": "da"}
+                        "Ilhas Cook": "das", "Micronésia": "da", "Filipinas": "das", "Indonésia": "da", "Malásia": "da", "Vietnã": "do", "China": "da", "Índia": "da",
+                        # v49: lugares da aba "Por região" ("Você está ouvindo X, do Paraná")
+                        "Paraná": "do", "Rio Grande do Sul": "do", "Paraíba": "da", "Ceará": "do", "Alasca": "do", "Rússia": "da", "Itália": "da",
+                        "Inglaterra": "da", "França": "da", "Reino Unido": "do", "Bahia": "da", "Amazonas": "do", "Pará": "do", "Maranhão": "do",
+                        "Piauí": "do", "Rio Grande do Norte": "do", "Espírito Santo": "do", "Distrito Federal": "do", "Acre": "do", "Amapá": "do",
+                        "Tocantins": "do", "Rio de Janeiro": "do", "Suíça": "da", "Áustria": "da", "Suécia": "da", "Noruega": "da", "Dinamarca": "da",
+                        "Finlândia": "da", "Polônia": "da", "Grécia": "da", "Turquia": "da", "Ucrânia": "da", "Tchéquia": "da", "Hungria": "da",
+                        "Romênia": "da", "Alemanha": "da", "Espanha": "da", "Holanda": "da", "Bélgica": "da", "Irlanda": "da", "Argentina": "da",
+                        "Colômbia": "da", "Venezuela": "da", "Bolívia": "da", "Nigéria": "da"}
+
+          # ---------- v49: rádios por localidade (aba "Por região" do site), sem separar por estilo ----------
+          #   RADIOS_POR_LOCALIDADE_POR_DIA  quantas rádios novas de cada lugar a cada busca (padrão 8; 0 = desliga o gatilho)
+          #   RADIOS_POR_LOCALIDADE_MAXIMO   limite de rádios de cada lugar no site (padrão 40)
+          #   RADIOS_LOCALIDADES_A_MAIS      lugares a mais: países em 2 letras (DE, ES) ou estados do Brasil (BR-BA, BR-PE)
+          LOCAL_PER_DAY = int(num("RADIOS_POR_LOCALIDADE_POR_DIA", 8, 0, 40))
+          LOCAL_MAX = int(num("RADIOS_POR_LOCALIDADE_MAXIMO", 40, 0, 200))
+          LOCAL_TRY_MAX = 24   # candidatas conferidas por lugar em cada busca
+          BR_UF = {"AC": "Acre", "AL": "Alagoas", "AP": "Amapá", "AM": "Amazonas", "BA": "Bahia", "CE": "Ceará", "DF": "Distrito Federal",
+                   "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MT": "Mato Grosso", "MS": "Mato Grosso do Sul", "MG": "Minas Gerais",
+                   "PA": "Pará", "PB": "Paraíba", "PR": "Paraná", "PE": "Pernambuco", "PI": "Piauí", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte",
+                   "RS": "Rio Grande do Sul", "RO": "Rondônia", "RR": "Roraima", "SC": "Santa Catarina", "SP": "São Paulo", "SE": "Sergipe", "TO": "Tocantins"}
+          # Cidades que dizem o estado quando o diretório não traz o estado (no campo "state" ou no nome da rádio). Sem acento.
+          UF_CITIES = {
+              "PR": ("curitiba", "londrina", "maringa", "ponta grossa", "foz do iguacu", "guarapuava", "paranagua", "apucarana", "umuarama", "campo mourao",
+                     "pato branco", "francisco beltrao"),
+              "SC": ("florianopolis", "floripa", "joinville", "blumenau", "chapeco", "criciuma", "itajai", "balneario camboriu", "lages", "jaragua do sul",
+                     "brusque", "tubarao"),
+              "RS": ("porto alegre", "caxias do sul", "pelotas", "santa maria", "passo fundo", "novo hamburgo", "canoas", "gravatai", "santa cruz do sul",
+                     "erechim", "bento goncalves", "uruguaiana"),
+              "PB": ("joao pessoa", "campina grande", "cajazeiras", "guarabira"),
+              "CE": ("fortaleza", "juazeiro do norte", "sobral", "caucaia", "maracanau", "iguatu", "quixada", "itapipoca"),
+          }
+          NOT_ENGLAND = re.compile(r"scotland|scottish|escocia|wales|welsh|cymru|gales|northern ireland|ulster|belfast|glasgow|edinburgh|aberdeen|dundee|"
+                                   r"cardiff|swansea|highlands?|derry|inverness", re.I)
+          # Lugares pedidos: id do site (aba "Por região"), nome, país e, quando é só uma parte do país, o estado.
+          LOCALS = {
+              "jp": {"name": "Japão", "cc": "JP"},
+              "kr": {"name": "Coreia do Sul", "cc": "KR"},
+              "pr": {"name": "Paraná", "cc": "BR", "uf": "PR"},
+              "sc": {"name": "Santa Catarina", "cc": "BR", "uf": "SC"},
+              "rs": {"name": "Rio Grande do Sul", "cc": "BR", "uf": "RS"},
+              "pb": {"name": "Paraíba", "cc": "BR", "uf": "PB"},
+              "ce": {"name": "Ceará", "cc": "BR", "uf": "CE"},
+              "ak": {"name": "Alasca", "cc": "US", "state": ("alaska", "ak"),
+                     "cities": ("anchorage", "fairbanks", "juneau", "ketchikan", "sitka", "wasilla", "kenai", "soldotna")},
+              "ru": {"name": "Rússia", "cc": "RU"},
+              "it": {"name": "Itália", "cc": "IT"},
+              "en": {"name": "Inglaterra", "cc": "GB", "not": NOT_ENGLAND},
+              "fr": {"name": "França", "cc": "FR"},
+          }
+          for _code in re.findall(r"\b(?:BR-[A-Z]{2}|[A-Z]{2})\b", (os.environ.get("RADIOS_LOCALIDADES_A_MAIS") or "").upper())[:12]:
+              if _code.startswith("BR-"):
+                  _uf = _code[3:]
+                  if _uf in BR_UF and not any(L.get("uf") == _uf for L in LOCALS.values()):
+                      LOCALS["br-" + _uf.lower()] = {"name": BR_UF[_uf], "cc": "BR", "uf": _uf, "extra": True}
+              elif _code in COUNTRY_PT and not any(L["cc"] == _code for L in LOCALS.values()):   # só países conhecidos (nome em português)
+                  LOCALS[_code.lower()] = {"name": COUNTRY_PT.get(_code, _code), "cc": _code, "extra": True}
+          LOCAL_ID_OK = re.compile(r"^[a-z]{2}(?:-[a-z0-9]{2,6})?$")
 
           def tags_of(r): return {t.strip().lower() for t in (r.get("tags") or "").split(",") if t.strip()}
 
@@ -619,6 +706,90 @@ jobs:
                   return st if len(st) >= 2 and fold(st) not in ("brazil", "brasil") else "Brasil"
               return COUNTRY_PT.get(cc) or clean_text(r.get("country"), 40) or "Web"
 
+          def uf_of(r):
+              """v49: estado do Brasil (sigla) de uma rádio do diretório: campo "state" (nome, sigla ou cidade) ou a cidade no nome."""
+              st = re.sub(r"[^a-z ]+", " ", fold(r.get("state") or "")).strip()
+              st = re.sub(r"\s+", " ", re.sub(r"^estado d[eoa] |\b(brasil|brazil)\b", " ", st)).strip()
+              if st:
+                  for uf, nm in BR_UF.items():
+                      if st in (fold(nm), uf.lower()): return uf
+                  for uf, cities in UF_CITIES.items():
+                      if st in cities: return uf
+                  for uf, nm in sorted(BR_UF.items(), key=lambda x: -len(x[1])):   # "mato grosso do sul" antes de "mato grosso"
+                      if re.search(rf"\b{re.escape(fold(nm))}\b", st): return uf
+              name = r.get("name") or ""
+              n = " " + re.sub(r"[^a-z0-9]+", " ", fold(name)) + " "
+              for uf, cities in UF_CITIES.items():
+                  if any(f" {c} " in n for c in cities): return uf
+              m = re.search(r"[(\-–/|]\s*([A-Z]{2})\s*\)?\s*$", name)          # "Rádio X - PR" / "Rádio X (CE)"
+              return m.group(1) if m and m.group(1) in BR_UF else None
+
+          def local_of_row(r):
+              """v49: lugar da aba "Por região" (id do site) de uma rádio do diretório; None se não for de um dos lugares."""
+              cc = (r.get("countrycode") or "").upper()
+              if not cc: return None
+              name, tags = r.get("name") or "", tags_of(r)
+              if any(RELIG.search(t) for t in tags) or RELIG.search(name): return None
+              uf = uf_of(r) if cc == "BR" else None
+              n = " " + re.sub(r"[^a-z0-9]+", " ", fold(name)) + " "
+              for lid, L in LOCALS.items():
+                  if L["cc"] != cc: continue
+                  if L.get("uf"):
+                      if uf == L["uf"]: return lid
+                      continue
+                  if L.get("state"):
+                      st = re.sub(r"[^a-z ]+", " ", fold(r.get("state") or "")).strip()
+                      words = tuple(w for w in L["state"] if len(w) > 2) + L.get("cities", ())
+                      if st in L["state"] or any(w in st for w in words): return lid
+                      if not st and any(f" {w} " in n for w in words): return lid   # sem estado no diretório: a cidade no nome
+                      continue
+                  if L.get("not") and (L["not"].search(r.get("state") or "") or L["not"].search(name)): continue
+                  return lid
+              return None
+
+          def local_place(r, lid):
+              """Lugar mostrado no site: no Brasil, a cidade (quando o diretório traz) ou o estado; fora, o nome do lugar."""
+              L = LOCALS[lid]
+              if L["cc"] == "BR":
+                  p = place_of(r)
+                  return p if fold(p) not in ("brasil", "brazil") else L["name"]
+              return L["name"]
+
+          def local_web_candidate(r, lid):
+              """v49: rádio de outro servidor de um lugar da aba "Por região" (https, áudio direto ou HLS .m3u8, conferida pelo diretório)."""
+              url = (r.get("url_resolved") or r.get("url") or "").strip()
+              if not WEB_URL_OK.match(url) or TOKEN_Q.search(urllib.parse.urlsplit(url).query): return None
+              if r.get("lastcheckok") not in (1, True): return None
+              codec = (r.get("codec") or "").upper()
+              hls = bool(HLS_EXT.search(url))
+              if not hls:
+                  if PLAYLIST_EXT.search(url) or r.get("hls") in (1, True) or codec not in ("MP3", "AAC", "AAC+"): return None
+              name = clean_name(r.get("name"))
+              if len(name) < 2: return None
+              tab = classify(r) or "intl"
+              clicks = int(r.get("clickcount") or 0) + int(r.get("votes") or 0) // 10
+              c = {"key": web_key(url), "mount": None, "url": url, "tab": "fora", "name": name, "genre": genre_of(tab, r), "place": local_place(r, lid),
+                   "clicks": clicks, "codec": "MP3" if codec == "MP3" else "AAC", "br": (r.get("countrycode") or "").upper() == "BR", "sport": tab == "sports",
+                   "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None, "local": lid}
+              if hls: c["hls"] = True
+              if LOCALS[lid].get("extra"): c["localNome"] = LOCALS[lid]["name"]
+              return c
+
+          def local_queries():
+              """Buscas próprias de cada lugar no diretório (as mais ouvidas primeiro)."""
+              q = []
+              for lid, L in LOCALS.items():
+                  if L.get("uf"):
+                      nm = L["name"]
+                      for v in dict.fromkeys((nm, "".join(c for c in unicodedata.normalize("NFD", nm) if unicodedata.category(c) != "Mn"))):
+                          q.append({"countrycode": "BR", "state": v, "limit": 300})
+                      q += [{"countrycode": "BR", "name": c, "limit": 120} for c in UF_CITIES.get(L["uf"], ())[:3]]
+                  elif L.get("state"):
+                      q.append({"countrycode": L["cc"], "state": L["state"][0].title(), "limit": 300})
+                  else:
+                      q.append({"countrycode": L["cc"], "limit": 500})
+              return q
+
           def fala_of(name, place):
               """Mesmo texto que spokenStation() do site: 'Você está ouvindo <rádio>, de <lugar>.'"""
               n = re.sub(r"^\.", "ponto ", name)
@@ -673,6 +844,52 @@ jobs:
               except Exception as e:
                   return False, type(e).__name__
 
+          VIDEO_CODEC = re.compile(r"avc1|avc3|hvc1|hev1|vp09|av01|mp4v", re.I)
+
+          def _get(url, limit, timeout=12):
+              req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read(limit), str(r.geturl() or url), r.headers.get("Content-Type", "")
+
+          def looks_segment(b):
+              """Trecho de HLS com cara de áudio: MPEG-TS, AAC/MP3 (ADTS/ID3) ou MP4 fragmentado."""
+              return looks_audio(b) or (len(b) > 376 and b[0] == 0x47 and b[188] == 0x47) or b[4:8] in (b"ftyp", b"styp", b"moof", b"sidx")
+
+          def probe_hls(url, depth=0):
+              """v49: HLS (.m3u8) - a lista responde (https), a variante de áudio existe e o trecho mais recente é áudio."""
+              try:
+                  data, final, ct = _get(url, 262144)
+                  if not final.startswith("https://"): return False, "redireciona para http (o site bloqueia)"
+                  text = data.decode("utf-8", "replace").lstrip("\ufeff")
+                  if not text.startswith("#EXTM3U"): return False, "não é uma lista HLS"
+                  lines = [l.strip() for l in text.splitlines() if l.strip()]
+                  if any(l.startswith("#EXT-X-KEY") and re.search(r"METHOD=SAMPLE-AES|KEYFORMAT", l) for l in lines): return False, "HLS protegido (DRM)"
+                  variants = []
+                  for i, l in enumerate(lines):
+                      if l.startswith("#EXT-X-STREAM-INF"):
+                          uri = next((x for x in lines[i + 1:] if not x.startswith("#")), None)
+                          if uri: variants.append((l, uri))
+                  if variants:                                                     # lista principal: segue a variante de áudio
+                      if depth >= 2: return False, "lista HLS em círculo"
+                      audio = [v for v in variants if not VIDEO_CODEC.search(v[0])]
+                      if not audio: return False, "é vídeo (TV), não rádio"
+                      nxt = urllib.parse.urljoin(final, audio[0][1])
+                      if not nxt.startswith("https://"): return False, "variante http (o site bloqueia)"
+                      return probe_hls(nxt, depth + 1)
+                  segs = [l for l in lines if not l.startswith("#")]
+                  if not segs: return False, "lista HLS vazia"
+                  seg = urllib.parse.urljoin(final, segs[-1])
+                  if not seg.startswith("https://"): return False, "trecho http (o site bloqueia)"
+                  body, _, sct = _get(seg, 16384)
+                  if "text/html" in sct.lower(): return False, "o trecho respondeu uma página"
+                  if len(body) < 1024: return False, f"trecho com pouco áudio ({len(body)} bytes)"
+                  if not (AUDIO_CT.search(sct) or looks_segment(body)): return False, f"trecho de tipo inesperado ({sct[:40]})"
+                  return True, ""
+              except urllib.error.HTTPError as e:
+                  return False, f"HTTP {e.code}"
+              except Exception as e:
+                  return False, type(e).__name__
+
           def provision(mount):
               """Código da StreamTheWorld (200 = no ar; 404 = não existe; 453 = bloqueada no país), codec e kbps."""
               req = urllib.request.Request(f"https://playerservices.streamtheworld.com/api/livestream?version=1.10&mount={urllib.parse.quote(mount)}&lang=en", headers={"User-Agent": UA})
@@ -687,7 +904,7 @@ jobs:
               Rádio de outro servidor (aba "Fora da empresa", v34): o endereço https responde com áudio."""
               if not st.get("mount"):
                   if not WEB_URL_OK.match(st.get("url") or ""): return False, "endereço inválido", st
-                  ok, why = probe(st["url"], https_only=True)
+                  ok, why = probe_hls(st["url"]) if st.get("hls") else probe(st["url"], https_only=True)   # v49: HLS
                   return (True, "", dict(st)) if ok else (False, why, st)
               try: code, codec, kbps = provision(st["mount"])
               except Exception as e: return False, f"StreamTheWorld não respondeu ({type(e).__name__})", st
@@ -734,25 +951,37 @@ jobs:
               if item["tab"] == "fora": out["sport"] = item.get("esporte") is True
               if item.get("regiao") in ("asia", "oceania"): out["regiao"] = item["regiao"]           # v43
               if item["tab"] == "fora" and item.get("rock") is True: out["rock"] = True
+              if isinstance(item.get("local"), str) and LOCAL_ID_OK.match(item["local"]):                          # v49
+                  out["local"] = item["local"]
+                  if isinstance(item.get("localNome"), str) and item["localNome"].strip(): out["localNome"] = clean_text(item["localNome"], 40)
+              if item["tab"] == "fora" and item.get("hls") is True and HLS_EXT.search(url): out["hls"] = True
               return out
 
           def load_state():
+              """Estado da busca: o cache do GitHub ou, sem ele, a lista publicada no site. (estado, origem); estado None = não deu
+              para ler a lista publicada agora (v50: antes a busca começava do zero e as rádios descobertas sumiam do site)."""
               try:
                   st = json.loads(STATE.read_text(encoding="utf-8"))
                   if isinstance(st, dict) and isinstance(st.get("stations"), list): return st, "cache"
               except Exception:
                   pass
               # Sem cache (primeira vez ou cache apagado pelo GitHub): recupera a lista publicada no próprio site.
-              if SITE_URL:
+              if not SITE_URL: return {"stations": [], "rejected": {}}, "novo"
+              for attempt in range(3):
                   try:
                       req = urllib.request.Request(SITE_URL.rstrip("/") + "/radios-extras.json", headers={"User-Agent": UA, "Cache-Control": "no-cache"})
-                      pub = json.loads(urllib.request.urlopen(req, timeout=15).read(8 * 1024 * 1024).decode("utf-8"))
+                      pub = json.loads(urllib.request.urlopen(req, timeout=20).read(8 * 1024 * 1024).decode("utf-8"))
+                      if not isinstance(pub, dict) or not isinstance(pub.get("stations", []), list): raise ValueError("lista publicada sem o formato esperado")
                       stations = [s for s in (from_public(i) for i in pub.get("stations", [])) if s]
                       if stations:
                           return {"stations": stations, "searchedAt": pub.get("updatedAt"), "nextAt": pub.get("nextAt"), "rejected": {}}, "site"
+                      return {"stations": [], "rejected": {}}, "novo"             # lista publicada vazia: começa do zero
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404: return {"stations": [], "rejected": {}}, "novo"   # o site ainda não tem a lista (primeira vez)
                   except Exception:
                       pass
-              return {"stations": [], "rejected": {}}, "novo"
+                  if attempt < 2: time.sleep(5 * (attempt + 1))
+              return None, "erro"
 
           def br_of(s):
               """Rádio do Brasil? Marca da busca (v42) ou, nas rádios antigas, a aba/lugar."""
@@ -771,6 +1000,10 @@ jobs:
               if lane_of(s):                                                      # v43: rock e metalcore da Ásia e da Oceania
                   out["regiao"] = regiao_of(s)
                   if s.get("tab") == "fora": out["rock"] = True                  # aparece também na aba Rock do site
+              if s.get("local"):                                                  # v49: aba "Por região"
+                  out["local"] = s["local"]
+                  if s.get("localNome"): out["localNome"] = s["localNome"]
+              if s.get("hls"): out["hls"] = True
               if s.get("bitrate"): out["bitrate"] = s["bitrate"]
               if s.get("tab") in CITY_TABS and s.get("freq"): out["freq"] = s["freq"]
               out["fala"] = fala_of(s["name"], s["place"])
@@ -788,7 +1021,8 @@ jobs:
 
           # ---------- Busca ----------
 
-          QUERIES = ([{"tag": t, "limit": 500} for t in ("rnb", "r&b", "soul", "hip hop", "urban", "trap", "rap")]
+          QUERIES = (local_queries()   # v49: lugares da aba "Por região" primeiro (as buscas que passarem do tempo ficam para depois)
+                     + [{"tag": t, "limit": 500} for t in ("rnb", "r&b", "soul", "hip hop", "urban", "trap", "rap")]
                      + [{"tag": t, "limit": 500} for t in ("rock", "metal", "alternative", "punk")]
                      # v43: Ásia e Oceania, país por país (todas as rádios do país; o rock e o metalcore são separados em lane_info)
                      + [{"countrycode": c, "limit": 2500 if c == "AU" else 800} for c in LANE]
@@ -832,6 +1066,38 @@ jobs:
               ("Power100", "AU", "Rock", ["TOW_POWER100AAC"]),
           ]
 
+          # v49: palpites de rádios dos lugares da aba "Por região" na StreamTheWorld (a única plataforma que toca na AVD), no padrão das
+          # rádios dos mesmos grupos que já tocam (BANDNEWSFM_SPAAC, RT_SPAAC, MIXFM_POAAAC, CBN_SPAAC; nos EUA, prefixo + FM/AM + AAC).
+          # Uma vez por semana o GitHub pergunta à StreamTheWorld se cada um existe e responde com áudio; só entram as que tocam.
+          LOCAL_STW = [
+              ("BandNews FM Curitiba", "pr", "Notícias", ["BANDNEWSFM_CWBAAC", "BANDNEWSFM_CTBAAC", "BANDNEWS_CWBAAC", "BANDNEWSFM_CURITIBAAAC"]),
+              ("Band FM Curitiba", "pr", "Popular", ["BANDFM_CWBAAC", "BANDFM_CTBAAC"]),
+              ("Transamérica Curitiba", "pr", "Pop", ["RT_CWBAAC", "RT_CTBAAC", "TRANSAMERICA_CWBAAC"]),
+              ("CBN Curitiba", "pr", "Notícias e esportes", ["CBN_CWBAAC", "CBN_CURITIBAAAC", "CBN_CTBAAC"]),
+              ("Mix FM Curitiba", "pr", "Pop", ["MIXFM_CURITIBAAAC", "MIXFM_CWBAAC"]),
+              ("Mix FM Florianópolis", "sc", "Pop", ["MIXFM_FLORIPAAAC", "MIXFM_FLNAAC", "MIXFM_FLORIANOPOLISAAC"]),
+              ("BandNews FM Florianópolis", "sc", "Notícias", ["BANDNEWSFM_FLNAAC", "BANDNEWSFM_FLORIPAAAC", "BANDNEWSFM_FLOAAC"]),
+              ("Transamérica Florianópolis", "sc", "Pop", ["RT_FLNAAC", "RT_FLORIPAAAC"]),
+              ("BandNews FM Porto Alegre", "rs", "Notícias", ["BANDNEWSFM_POAAAC", "BANDNEWS_POAAAC"]),
+              ("Band FM Porto Alegre", "rs", "Popular", ["BANDFM_POAAAC"]),
+              ("Atlântida FM Porto Alegre", "rs", "Pop", ["ATLANTIDA_POAAAC", "ATLANTIDAFM_POAAAC", "RADIOATLANTIDAAAC", "ATLANTIDAAAC"]),
+              ("Transamérica Porto Alegre", "rs", "Pop", ["RT_POAAAC", "TRANSAMERICA_POAAAC"]),
+              ("CBN Porto Alegre", "rs", "Notícias e esportes", ["CBN_POAAAC", "CBN_PORTOALEGREAAC"]),
+              ("CBN João Pessoa", "pb", "Notícias e esportes", ["CBN_JPAAAC", "CBN_JOAOPESSOAAAC"]),
+              ("Mix FM João Pessoa", "pb", "Pop", ["MIXFM_JPAAAC", "MIXFM_JOAOPESSOAAAC"]),
+              ("Mix FM Fortaleza", "ce", "Pop", ["MIXFM_FORTALEZAAAC", "MIXFM_FORAAC"]),
+              ("Nova Brasil FM Fortaleza", "ce", "MPB", ["NOVABRASIL_FORAAC", "NOVABRASIL_FORTALEZAAAC"]),
+              ("BandNews FM Fortaleza", "ce", "Notícias", ["BANDNEWSFM_FORAAC", "BANDNEWSFM_FORTALEZAAAC"]),
+              ("CBN Fortaleza", "ce", "Notícias e esportes", ["CBN_FORAAC", "CBN_FORTALEZAAAC", "OPOVOCBNAAC"]),
+              ("Transamérica Fortaleza", "ce", "Pop", ["RT_FORAAC", "TRANSAMERICA_FORAAC"]),
+              ("KWHL 106.5 Anchorage", "ak", "Rock", ["KWHLFMAAC", "KWHLFM"]),
+              ("Mix 103.1 Anchorage", "ak", "Adulto", ["KMXSFMAAC", "KMXSFM"]),
+              ("Magic 98.9 Anchorage", "ak", "Pop", ["KYMGFMAAC", "KYMGFM"]),
+              ("KFQD 750 Anchorage", "ak", "Notícias", ["KFQDAMAAC", "KFQDAM"]),
+              ("K-Bear 104.1 Anchorage", "ak", "Country", ["KBRJFMAAC", "KBRJFM"]),
+              ("Kool 97.3 Anchorage", "ak", "Clássicos", ["KEAGFMAAC", "KEAGFM"]),
+          ]
+
           def try_guesses(state, keys, taken, deadline, guesses, skey, make, seen_names=None):
               """Confere uma lista de pontos de montagem da StreamTheWorld (1 vez por semana, ou na hora se a lista mudar).
               Devolve (rádios que tocaram, nomes testados ou None). make(entrada, montagem) monta a rádio a conferir."""
@@ -842,6 +1108,7 @@ jobs:
               for g in guesses:
                   if time.time() > deadline: return found, None          # sem tempo: tenta de novo na próxima execução
                   for mount in g[-1]:
+                      if time.time() > deadline: return found, None      # v50: o prazo vale também entre os endereços da mesma rádio
                       key = key_of(mount)
                       if key in keys or key in taken: break                 # já está no site (ou já foi achada)
                       if key in state.get("rejected", {}): continue          # saiu há pouco por falta de áudio
@@ -870,6 +1137,15 @@ jobs:
                                  lambda g, mount: {"mount": mount, "ext": "aac" if mount.upper().endswith("AAC") else "mp3", "name": g[0],
                                                    "place": COUNTRY_PT.get(g[1], g[1]), "tab": "rock", "genre": g[2], "br": False,
                                                    "regiao": LANE[g[1]], "cc": g[1]}, seen_names)
+
+          def try_local_stw(state, keys, taken, deadline, seen_names):
+              """v49: palpites de rádios dos lugares da aba "Por região" na StreamTheWorld (tocam na AVD)."""
+              guesses = [g for g in LOCAL_STW if g[1] in LOCALS]
+              def make(g, mount):
+                  L = LOCALS[g[1]]
+                  return {"mount": mount, "ext": "aac" if mount.upper().endswith("AAC") else "mp3", "name": g[0], "place": L["name"],
+                          "tab": "web" if L["cc"] == "BR" else "intl", "genre": g[2], "br": L["cc"] == "BR", "local": g[1]}
+              return try_guesses(state, keys, taken, deadline, guesses, "localGuesses", make, seen_names)
 
           def web_candidate(r):
               """Rádio de outro servidor para a aba "Fora da empresa" (só https, áudio direto, conferida pelo diretório)."""
@@ -904,6 +1180,13 @@ jobs:
                   for r in rows:
                       if not isinstance(r, dict): continue
                       mount = mount_of(r.get("url_resolved") or "") or mount_of(r.get("url") or "")
+                      # v49: lugar da aba "Por região". O rock da Ásia fica no gatilho v43 e o esporte na aba Esportes (v42); no site as duas
+                      # também aparecem na aba "Por região" pelo lugar.
+                      lid = None if lane_info(r) or classify(r) == "sports" else local_of_row(r)
+                      if not mount and lid:
+                          c = local_web_candidate(r, lid)
+                          if c and (c["key"] not in pool or c["clicks"] > pool[c["key"]]["clicks"]): pool[c["key"]] = c
+                          continue
                       if not mount:
                           c = web_candidate(r)
                           if c and (c["key"] not in pool or c["clicks"] > pool[c["key"]]["clicks"]): pool[c["key"]] = c
@@ -911,6 +1194,17 @@ jobs:
                       lane = lane_info(r)                          # v43: rock e metalcore da Ásia e da Oceania vão para a aba Rock
                       tab = "rock" if lane else classify(r)
                       name = clean_name(r.get("name"))
+                      if lid and len(name) >= 2:                   # v49: StreamTheWorld de um lugar da aba "Por região" (toca na AVD)
+                          key = key_of(mount)
+                          codec = (r.get("codec") or "").upper()
+                          ext = "aac" if ("AAC" in mount.upper() or mount.upper().endswith("_ADP") or "AAC" in codec) else "mp3"
+                          c = {"key": key, "mount": mount, "ext": ext, "tab": "web" if LOCALS[lid]["cc"] == "BR" else "intl", "name": name,
+                               "genre": genre_of(tab or "intl", r), "place": local_place(r, lid), "clicks": int(r.get("clickcount") or 0) + int(r.get("votes") or 0) // 10,
+                               "bitrate": int(r["bitrate"]) if str(r.get("bitrate") or "").isdigit() and 8 <= int(r["bitrate"]) <= 512 else None,
+                               "br": LOCALS[lid]["cc"] == "BR", "sport": tab == "sports", "local": lid}
+                          if LOCALS[lid].get("extra"): c["localNome"] = LOCALS[lid]["name"]
+                          if key not in pool or c["clicks"] > pool[key]["clicks"]: pool[key] = c
+                          continue
                       if not tab or len(name) < 2: continue
                       freq, genre_tab = None, tab
                       if tab == "web":
@@ -933,6 +1227,10 @@ jobs:
               print(f"Radio Browser: {answered}/{len(QUERIES)} buscas responderam; {len(pool) - web} rádios da StreamTheWorld e {web} de outros servidores encontradas.")
               print(f"  Rock e metalcore da Ásia e da Oceania no diretório: {len(lane)} ({sum(1 for c in lane if c.get('mount'))} na StreamTheWorld, "
                     f"{sum(1 for c in lane if c['focus'] == 0)} de metalcore).")
+              loc = [c for c in pool.values() if c.get("local")]
+              by = {lid: sum(1 for c in loc if c["local"] == lid) for lid in LOCALS}
+              print(f"  Por localidade (v49) no diretório: {len(loc)} ({sum(1 for c in loc if c.get('mount'))} na StreamTheWorld, {sum(1 for c in loc if c.get('hls'))} em HLS) - "
+                    + ", ".join(f"{LOCALS[l]['name']} {n}" for l, n in by.items()))
               return list(pool.values())
 
           def slug(key):
@@ -950,13 +1248,20 @@ jobs:
               return bool(WEB_URL_OK.match(s.get("url", ""))) if s.get("tab") == "fora" else bool(URL_OK.match(s.get("url", "")))
 
           def run_parallel(items, fn, deadline):
+              """Confere em paralelo (12 de cada vez). Depois do prazo, o que não terminou volta None (fica para a próxima busca).
+              v50: o que nem começou é cancelado; antes a execução esperava tudo terminar, mesmo depois do prazo."""
               out = []
-              with cf.ThreadPoolExecutor(max_workers=12) as ex:
+              ex = cf.ThreadPoolExecutor(max_workers=12)
+              try:
                   futs = [ex.submit(fn, it) for it in items]
                   for f in futs:
                       left = deadline - time.time()
-                      try: out.append(f.result(timeout=max(1, left)))
+                      if left <= 0 and not f.done():
+                          out.append(None); continue
+                      try: out.append(f.result(timeout=max(0.1, left)))
                       except Exception: out.append(None)
+              finally:
+                  ex.shutdown(wait=False, cancel_futures=True)
               return out
 
           def main():
@@ -964,14 +1269,22 @@ jobs:
               deadline = started + BUDGET_S
               keys, names = builtin_index()
               state, origin = load_state()
+              if state is None:
+                  # v50: sem o cache e sem conseguir ler a lista publicada, não começa do zero (as rádios descobertas sumiriam do site).
+                  print("::warning title=Rádios novas::não consegui ler a lista de rádios descobertas (nem o cache do GitHub nem a do site); "
+                        "a lista publicada fica como está e a busca fica para a próxima execução.")
+                  set_output(False)
+                  return 0
               state.setdefault("rejected", {})
+              # v50: publica já a lista atual. Se a busca abaixo cair ou passar do tempo, o site continua com todas as rádios descobertas.
+              before = publish(state, keys) if state["stations"] else []
               # Próxima busca: a data guardada, mas nunca depois de "última busca + intervalo atual" (vale na hora se o intervalo mudar).
               next_t = parse_iso(state.get("nextAt"))
               if parse_iso(state.get("searchedAt")): next_t = min(next_t, parse_iso(state.get("searchedAt")) + EVERY_H * 3600)
               # v34: abas novas na busca (São Paulo, Rio, BH e Fora da empresa) = busca já, sem esperar as 24 h.
               due = origin == "novo" or next_t <= started or not state.get("searchedAt") or state.get("tabs") != TABS or state.get("versao") != SEARCH_V
               if not due:
-                  pub = publish(state, keys)
+                  pub = before if state["stations"] else publish(state, keys)
                   left_h = (next_t - started) / 3600
                   print(f"Rádios novas: {len(pub)} publicadas (origem: {origin}); próxima busca em {left_h:.1f} h.")
                   if origin != "cache": STATE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8"); set_output(True)
@@ -981,12 +1294,24 @@ jobs:
               removed = []
               current = [s for s in state["stations"] if s.get("key") not in keys]
               checked = run_parallel(current, verify, deadline)
+              # v50: mais da metade das rádios de um tipo (StreamTheWorld ou outros servidores) sem áudio na mesma conferência = problema de
+              # rede do GitHub ou do servidor, não das rádios. Essas falhas não contam (nenhuma rádio sai por isso).
+              kind = lambda s: "StreamTheWorld" if s.get("mount") else "outros servidores"
+              tally = {}
+              for s, res in zip(current, checked):
+                  if res is not None: tally.setdefault(kind(s), [0, 0])[0 if res[0] else 1] += 1
+              shaky = {k for k, (n_ok, n_bad) in tally.items() if n_ok + n_bad >= SHAKY_MIN and n_bad > (n_ok + n_bad) * SHAKY_SHARE}
+              for k in sorted(shaky):
+                  print(f"::warning title=Rádios novas::{tally[k][1]} de {sum(tally[k])} rádios ({k}) não responderam nesta conferência. "
+                        "Parece problema de rede do GitHub; nenhuma rádio saiu por isso.")
               kept = []
               for s, res in zip(current, checked):
                   if res is None: kept.append(s); continue        # sem tempo para conferir: fica como está
                   ok, why, upd = res
                   if ok:
                       upd["fails"] = 0; upd["okAt"] = now_iso(); kept.append(upd)
+                  elif kind(s) in shaky:
+                      s["lastError"] = why; kept.append(s)          # v50: falha da rede, não conta
                   else:
                       s["fails"] = int(s.get("fails", 0)) + 1; s["lastError"] = why
                       if s["fails"] >= MAX_FAILS:
@@ -1006,14 +1331,16 @@ jobs:
                   pt = PLACE_PT.get(re.sub(r"\s+", " ", fold(s.get("place") or "")).strip())
                   if pt: s["place"] = pt
               # Limite por aba diminuiu: ficam as mais antigas (as que o ouvinte já conhece). v43: rock da Ásia e da Oceania tem limite próprio.
-              per_tab = {t: sorted([s for s in kept if s["tab"] == t and not lane_of(s)], key=lambda s: parse_iso(s.get("addedAt"))) for t in TABS}
-              lane_kept = sorted([s for s in kept if lane_of(s)], key=lambda s: parse_iso(s.get("addedAt")))[:ASIA_MAX]
-              kept = [s for t in TABS for s in per_tab[t][:MAX_TAB]] + lane_kept
+              # v49: rádios por localidade têm limite próprio por lugar; lugar que saiu da lista (variável) sai junto.
+              per_tab = {t: sorted([s for s in kept if s["tab"] == t and not lane_of(s) and not s.get("local")], key=lambda s: parse_iso(s.get("addedAt"))) for t in TABS}
+              lane_kept = sorted([s for s in kept if lane_of(s) and not s.get("local")], key=lambda s: parse_iso(s.get("addedAt")))[:ASIA_MAX]
+              local_kept = [s for lid in LOCALS for s in sorted([x for x in kept if x.get("local") == lid], key=lambda x: parse_iso(x.get("addedAt")))[:LOCAL_MAX]]
+              kept = [s for t in TABS for s in per_tab[t][:MAX_TAB]] + lane_kept + local_kept
 
               # 2) Procura rádios novas para cada aba.
               added = {t: [] for t in TABS}
               t_search = time.time()
-              pool = candidates() if PER_DAY > 0 or ASIA_PER_DAY > 0 else []
+              pool = candidates() if PER_DAY > 0 or ASIA_PER_DAY > 0 or LOCAL_PER_DAY > 0 else []
               deadline = min(started + HARD_STOP_S, deadline + (time.time() - t_search))   # o tempo da busca no diretório não conta
               now = time.time()
               state["rejected"] = {k: v for k, v in state["rejected"].items() if now - parse_iso(v) < RETRY_DAYS * 86400}
@@ -1041,15 +1368,47 @@ jobs:
                           upd.update(id=slug(c["key"]), addedAt=now_iso(), okAt=now_iso(), fails=0)
                           for k in ("clicks", "ext", "lane", "focus"): upd.pop(k, None)
                           added_lane.append(upd); taken.add(c["key"]); seen_names.add(nk)
+              # v49: rádios por localidade (cota própria por lugar; um lugar de cada vez; StreamTheWorld e as mais ouvidas primeiro).
+              added_local = {lid: [] for lid in LOCALS}
+              local_count = lambda lid: sum(1 for s in kept if s.get("local") == lid) + len(added_local[lid])
+              if LOCAL_PER_DAY > 0 and pool:
+                  room = {lid: max(0, min(LOCAL_PER_DAY, LOCAL_MAX - local_count(lid))) for lid in LOCALS}
+                  queues = {lid: sorted([c for c in pool if c.get("local") == lid and fresh(c)], key=lambda c: (0 if c.get("mount") else 1, -c["clicks"], c["name"]))
+                            for lid in LOCALS}
+                  tried = {lid: 0 for lid in LOCALS}
+                  while time.time() < deadline:
+                      batch = []
+                      for lid in LOCALS:
+                          need = room[lid] - len(added_local[lid])
+                          if need <= 0 or tried[lid] >= LOCAL_TRY_MAX or not queues[lid]: continue
+                          n = min(len(queues[lid]), need + 2, 6)
+                          batch += queues[lid][:n]; queues[lid] = queues[lid][n:]; tried[lid] += n
+                      if not batch: break
+                      for c, res in zip(batch, run_parallel(batch, verify, deadline)):
+                          if res is None: continue
+                          ok, why, upd = res
+                          if not ok:
+                              state["rejected"][c["key"]] = now_iso(); continue
+                          lid, nk = c["local"], name_key(c["name"], c["place"])
+                          if len(added_local[lid]) >= room[lid] or nk in seen_names or c["key"] in taken: continue
+                          upd.update(id=slug(c["key"]), addedAt=now_iso(), okAt=now_iso(), fails=0)
+                          for k in ("clicks", "ext"): upd.pop(k, None)
+                          added_local[lid].append(upd); taken.add(c["key"]); seen_names.add(nk)
+              # v49: palpites da StreamTheWorld dos lugares (1 vez por semana); só entram as que tocam e se o lugar ainda tem vaga.
+              loc_stw, loc_stw_tried = try_local_stw(state, keys, taken, deadline, seen_names) if LOCAL_PER_DAY > 0 else ([], None)
+              for s in loc_stw:
+                  if local_count(s["local"]) < LOCAL_MAX: added_local[s["local"]].append(s)
+
               # v43: rock da Austrália e da Nova Zelândia na StreamTheWorld (1 vez por semana); só entram as que tocam.
               lane_left = ASIA_MAX - sum(1 for s in kept if lane_of(s)) - len(added_lane)
               rock_stw, rock_stw_tried = try_rock_stw(state, keys, taken, deadline, seen_names) if lane_left > 0 and ASIA_PER_DAY > 0 else ([], None)
               added_lane.extend(rock_stw[: max(0, lane_left)])
 
               for t in TABS:
-                  room = min(PER_DAY, MAX_TAB - sum(1 for s in kept if s["tab"] == t and not lane_of(s)))
+                  room = min(PER_DAY, MAX_TAB - sum(1 for s in kept if s["tab"] == t and not lane_of(s) and not s.get("local")))
                   if room <= 0 or not pool: continue
-                  queue = sorted([c for c in pool if c["tab"] == t and not c.get("lane") and fresh(c)],
+                  # v49: rock da Ásia/Oceania que o gatilho v43 recusou (ex.: techno com "hardcore") não entra pela aba normal com a marca de região.
+                  queue = sorted([c for c in pool if c["tab"] == t and not c.get("lane") and not c.get("local") and not lane_of(c) and fresh(c)],
                                  key=lambda c: (0 if c.get("br") and (t != "fora" or c.get("sport")) else 1, -c["clicks"], c["name"]))   # v42: esporte do Brasil primeiro
                   tried = 0
                   while queue and len(added[t]) < room and tried < 40 and time.time() < deadline:
@@ -1066,11 +1425,12 @@ jobs:
                           for k in ("clicks", "ext"): upd.pop(k, None)
                           added[t].append(upd); taken.add(c["key"]); seen_names.add(nk)
               # v42: palpites de rádios de esporte do Brasil na StreamTheWorld (1 vez por semana); só entram as que tocam.
-              room_sports = MAX_TAB - sum(1 for s in kept if s["tab"] == "sports" and not lane_of(s)) - len(added["sports"])
+              room_sports = MAX_TAB - sum(1 for s in kept if s["tab"] == "sports" and not lane_of(s) and not s.get("local")) - len(added["sports"])
               pal, pal_tried = try_palpites(state, keys, taken, deadline) if room_sports > 0 else ([], None)
               added["sports"].extend(pal[: max(0, room_sports)])
               for t in TABS: kept.extend(added[t])
               kept.extend(added_lane)
+              for lid in LOCALS: kept.extend(added_local[lid])
 
               # 3) Grava o estado, publica e resume.
               ok_search = pool is not None
@@ -1081,13 +1441,14 @@ jobs:
               state["nextAt"] = now_iso(time.time() + (EVERY_H if ok_search else min(EVERY_H, 3)) * 3600)
               hist = state.setdefault("history", [])
               hist.append({"at": state["searchedAt"], "added": {t: [s["name"] for s in added[t]] for t in TABS if added[t]}, "removed": [s["name"] for s in removed],
-                           "asiaOceania": [s["name"] for s in added_lane]})
+                           "asiaOceania": [s["name"] for s in added_lane],
+                           "localidades": {LOCALS[l]["name"]: [s["name"] for s in v] for l, v in added_local.items() if v}})
               state["history"] = hist[-30:]
               pub = publish(state, keys)
               STATE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
               set_output(True)
-              total_new = sum(len(v) for v in added.values()) + len(added_lane)
-              print(f"Rádios novas: +{total_new} hoje, {len(removed)} retiradas, {len(pub)} publicadas ({time.time() - started:.0f} s).")
+              total_new = sum(len(v) for v in added.values()) + len(added_lane) + sum(len(v) for v in added_local.values())
+              print(f"Rádios novas: +{total_new} hoje, {len(removed)} retiradas, {len(pub)} publicadas (antes desta busca: {len(before)}; {time.time() - started:.0f} s).")
               for t in TABS:
                   if added[t]: print(f"  {TAB_NAME[t]}: " + ", ".join(f"{s['name']} ({s['place']})" for s in added[t]))
               for s in removed: print(f"  RETIRADA: {s['name']} ({s.get('lastError', '')})")
@@ -1110,11 +1471,24 @@ jobs:
                            f"(próximo teste em {PALPITES_DAYS} dias).") if rock_stw_tried is not None else ""
               print("  " + lane_line)
               if rock_line: print("  " + rock_line)
+              # v49: por localidade
+              loc_pub = [s for s in pub if s.get("local")]
+              loc_parts = []
+              for lid, L in LOCALS.items():
+                  on_site = [s for s in loc_pub if s["local"] == lid]
+                  loc_parts.append(f"{L['name']}: +{len(added_local[lid])} hoje, {len(on_site)} no site ({sum(1 for s in on_site if s['tab'] != 'fora')} tocam na AVD)")
+              loc_line = (f"Rádios por localidade (v49, aba Por região): +{sum(len(v) for v in added_local.values())} hoje. " + "; ".join(loc_parts)
+                          + f". Até {LOCAL_PER_DAY} novas por lugar a cada busca, no máximo {LOCAL_MAX} por lugar.")
+              loc_stw_line = (f"Palpites dos lugares na StreamTheWorld: {loc_stw_tried} endereços testados; confirmadas: "
+                              f"{', '.join(s['name'] for s in loc_stw) or 'nenhuma nova desta vez'} (próximo teste em {PALPITES_DAYS} dias).") if loc_stw_tried is not None else ""
+              print("  " + loc_line)
+              if loc_stw_line: print("  " + loc_stw_line)
               if not ok_search: print("::warning title=Rádios novas::o diretório Radio Browser não respondeu; nova tentativa em 3 horas.")
               if os.environ.get("GITHUB_STEP_SUMMARY"):
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                       f.write(f"\n### Rádios novas (busca a cada {EVERY_H:g} h)\n\n")
-                      f.write(f"**+{total_new}** hoje • {len(pub)} rádios descobertas no site • até {PER_DAY} novas por aba por dia, no máximo {MAX_TAB} por aba.\n\n")
+                      f.write(f"**+{total_new}** hoje • {len(pub)} rádios descobertas no site (antes desta busca: {len(before)}; retiradas: {len(removed)}) • "
+                              f"até {PER_DAY} novas por aba por dia, no máximo {MAX_TAB} por aba.\n\n")
                       f.write("| Aba | Novas hoje | Descobertas no site |\n|---|---|---|\n")
                       for t in TABS:
                           names_t = ", ".join(f"{s['name']} ({s['place']})" for s in added[t]) or "—"
@@ -1123,11 +1497,16 @@ jobs:
                           f.write("\nRetiradas (sem áudio em " + str(MAX_FAILS) + " buscas seguidas): " + ", ".join(s["name"] for s in removed) + "\n")
                       if not ok_search:
                           f.write("\nO diretório Radio Browser não respondeu; nova tentativa em 3 horas.\n")
+                      for k in sorted(shaky):
+                          f.write(f"\n{tally[k][1]} de {sum(tally[k])} rádios ({k}) não responderam nesta conferência: parece problema de rede do GitHub, "
+                                  "então essas falhas não contaram e nenhuma rádio saiu por isso (v50).\n")
                       f.write(f"\nEsporte do Brasil (v42): {br_sports} rádios descobertas no site (abas Esportes e Fora da empresa); elas passam na frente na busca diária.\n")
                       if pal_line: f.write("\n" + pal_line + "\n")
                       f.write("\n" + lane_line + "\n")
                       if rock_line: f.write("\n" + rock_line + "\n")
-                      f.write("\nNas abas normais só entram rádios da StreamTheWorld (as que tocam na rede da empresa); em \"Fora da empresa\", rádios de outros servidores (https). Todas responderam com áudio a partir do GitHub.\n")
+                      f.write("\n" + loc_line + "\n")
+                      if loc_stw_line: f.write("\n" + loc_stw_line + "\n")
+                      f.write("\nNas abas normais só entram rádios da StreamTheWorld (as que tocam na rede da empresa); em \"Fora da empresa\", rádios de outros servidores (https); na aba \"Por região\", as duas (HLS também). Todas responderam com áudio a partir do GitHub.\n")
               return 0
 
           def set_output(changed):
@@ -1146,6 +1525,46 @@ jobs:
         with:
           path: ~/.cache/cyberwave-descobertas
           key: descobertas-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # v50: rede de segurança. Se a busca acima falhar antes de gravar radios-extras.json, o site seria publicado sem as
+      # rádios descobertas (elas sumiriam das abas). Aqui o GitHub baixa a lista que já está no site e publica de novo, igual.
+      - name: Manter a lista de rádios descobertas
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          from pathlib import Path
+          OUT = Path("radios-extras.json")
+          def lista_ok(b):
+              try:
+                  d = json.loads(b)
+                  return isinstance(d, dict) and isinstance(d.get("stations"), list)
+              except Exception:
+                  return False
+          if OUT.exists() and lista_ok(OUT.read_bytes()):
+              print(f"radios-extras.json pronto ({OUT.stat().st_size} bytes).")
+              raise SystemExit(0)
+          url = (os.environ.get("SITE_URL") or "").rstrip("/") + "/radios-extras.json"
+          for i in range(3):
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "CyberwaveRadio-Actions/1.0", "Cache-Control": "no-cache"})
+                  b = urllib.request.urlopen(req, timeout=40).read(16 * 1024 * 1024)
+                  if lista_ok(b):
+                      OUT.write_bytes(b)
+                      print("::warning title=Rádios novas::a busca não gravou a lista desta vez; o site continua com a lista anterior.")
+                      raise SystemExit(0)
+                  print(f"Tentativa {i + 1}: o site respondeu algo que não é a lista")
+              except SystemExit:
+                  raise
+              except Exception as e:
+                  print(f"Tentativa {i + 1}: {type(e).__name__}")
+              if i < 2: time.sleep(5 * (i + 1))
+          OUT.unlink(missing_ok=True)   # lista quebrada não vai para o site (sem o arquivo, cada navegador fica com a última lista que recebeu)
+          print("::warning title=Rádios novas::não consegui baixar a lista publicada; cada navegador continua com a última lista que recebeu.")
+          PY
 
       - name: Gravar a voz da ANDRA-18
         continue-on-error: true
@@ -1313,7 +1732,7 @@ jobs:
               phrases = json.loads(m.group(1)) if m else {}
               # Rádios descobertas (radios-extras.json, passo anterior): a apresentadora anuncia cada uma com a mesma voz.
               try:
-                  for s in json.loads(Path("radios-extras.json").read_text(encoding="utf-8")).get("stations", [])[:1500]:
+                  for s in json.loads(Path("radios-extras.json").read_text(encoding="utf-8")).get("stations", [])[:3000]:   # v50: o site aceita até 3000
                       if re.fullmatch(r"extra-[a-z0-9-]{2,60}", str(s.get("id", ""))) and isinstance(s.get("fala"), str) and 0 < len(s["fala"]) <= 200:
                           phrases["radio-" + s["id"]] = s["fala"]
               except Exception:
@@ -1449,7 +1868,7 @@ jobs:
           RADIOS_A_CADA_HORAS: ${{ vars.RADIOS_A_CADA_HORAS }}
         run: |
           cat > /tmp/radios.py <<'SCRIPT'
-          import concurrent.futures as cf, json, os, re, socket, sys, time, unicodedata, urllib.parse, urllib.request
+          import concurrent.futures as cf, json, os, re, socket, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
           socket.setdefaulttimeout(15)
           from datetime import datetime, timezone
           from pathlib import Path
@@ -1469,9 +1888,57 @@ jobs:
           def looks_audio(b):
               return b[:3] == b"ID3" or b[:4] == b"OggS" or any(b[i] == 0xFF and (b[i + 1] & 0xF0) == 0xF0 for i in range(min(len(b) - 1, 4096)))
 
+          VIDEO_CODEC = re.compile(r"avc1|avc3|hvc1|hev1|vp09|av01|mp4v", re.I)
+
+          def _get(url, limit, timeout=12):
+              req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read(limit), str(r.geturl() or url), r.headers.get("Content-Type", "")
+
+          def looks_segment(b):
+              return looks_audio(b) or (len(b) > 376 and b[0] == 0x47 and b[188] == 0x47) or b[4:8] in (b"ftyp", b"styp", b"moof", b"sidx")
+
+          def probe_hls(url, depth=0):
+              """v49: HLS (.m3u8) - lista https, variante de áudio e o trecho mais recente com áudio. (ok, motivo, endereço)"""
+              try:
+                  data, final, ct = _get(url, 262144)
+                  if not final.startswith("https://"): return False, "redireciona para http (o site bloqueia)", final
+                  text = data.decode("utf-8", "replace").lstrip("\ufeff")
+                  if not text.startswith("#EXTM3U"): return False, "não é uma lista HLS", final
+                  lines = [l.strip() for l in text.splitlines() if l.strip()]
+                  if any(l.startswith("#EXT-X-KEY") and re.search(r"METHOD=SAMPLE-AES|KEYFORMAT", l) for l in lines): return False, "HLS protegido (DRM)", final
+                  variants = []
+                  for i, l in enumerate(lines):
+                      if l.startswith("#EXT-X-STREAM-INF"):
+                          uri = next((x for x in lines[i + 1:] if not x.startswith("#")), None)
+                          if uri: variants.append((l, uri))
+                  if variants:
+                      if depth >= 2: return False, "lista HLS em círculo", final
+                      audio = [v for v in variants if not VIDEO_CODEC.search(v[0])]
+                      if not audio: return False, "é vídeo (TV), não rádio", final
+                      nxt = urllib.parse.urljoin(final, audio[0][1])
+                      if not nxt.startswith("https://"): return False, "variante http (o site bloqueia)", final
+                      ok, why, _ = probe_hls(nxt, depth + 1)
+                      return ok, why, url if depth == 0 else final
+                  segs = [l for l in lines if not l.startswith("#")]
+                  if not segs: return False, "lista HLS vazia", final
+                  seg = urllib.parse.urljoin(final, segs[-1])
+                  if not seg.startswith("https://"): return False, "trecho http (o site bloqueia)", final
+                  body, _, sct = _get(seg, 16384)
+                  if "text/html" in sct.lower(): return False, "o trecho respondeu uma página", final
+                  if len(body) < 1024: return False, f"trecho com pouco áudio ({len(body)} bytes)", final
+                  if not (AUDIO_CT.search(sct) or looks_segment(body)): return False, f"trecho de tipo inesperado ({sct[:40]})", final
+                  return True, "", (url if depth == 0 else final)
+              except urllib.error.HTTPError as e:
+                  return False, f"HTTP {e.code}", url
+              except Exception as e:
+                  return False, type(e).__name__ + (f": {e.reason}" if hasattr(e, "reason") else ""), url
+
           def probe(url, depth=0):
               """True/False, motivo, endereço final."""
               if not url.startswith("https://"): return False, "não é https (o site bloqueia http)", url
+              if re.search(r"\.m3u8(\?|$)", urllib.parse.urlsplit(url).path + ("?" if urllib.parse.urlsplit(url).query else ""), re.I):
+                  return probe_hls(url)                                    # v49: HLS toca direto no Chrome, no Edge, no Android e no iPhone
               try:
                   req = urllib.request.Request(url, headers={"User-Agent": UA, "Icy-MetaData": "0", "Accept": "*/*"})
                   with urllib.request.urlopen(req, timeout=12) as r:
@@ -1480,6 +1947,7 @@ jobs:
                       if not str(final).startswith("https://"): return False, "redireciona para http (o site bloqueia)", final
                       if PLAYLIST_CT.search(ct) and depth == 0:
                           text = r.read(65536).decode("utf-8", "replace")
+                          if text.lstrip("\ufeff").startswith("#EXTM3U") and "#EXT-X-" in text: return probe_hls(url)   # v49: HLS sem .m3u8 no nome
                           links = re.findall(r"https?://[^\s\"'<>]+", text)
                           if not links: return False, "lista sem endereço", final
                           return probe(links[0], 1)
