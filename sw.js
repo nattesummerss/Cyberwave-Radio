@@ -6,7 +6,7 @@
  *    mesmo sem internet (o resto dos downloads fica na biblioteca do aparelho, IndexedDB).
  *  - "Compartilhar → Cyberwave" (Android com o app instalado): recebe arquivos de áudio (e links) de outros apps, guarda numa área
  *    temporária e abre a seção Músicas, que guarda os arquivos para ouvir offline. */
-const CACHE = "cyberwave-casca-v49";
+const CACHE = "cyberwave-casca-v50";
 const OFFLINE_CACHE = "cyberwave-offline";
 const SHARED_CACHE = "cyberwave-compartilhados";
 const SHELL = ["./", "./index.html", "./host.css", "./host.js", "./host-rig.js", "./manifest.webmanifest",
